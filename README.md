@@ -1,6 +1,6 @@
 # Switchlog
 
-A private Nintendo Switch and Switch 2 play journal for anyone who registers. Nuxt 4 renders the dashboard. Better Auth handles email/password accounts, sessions, rate limiting, sign-out and account deletion. Each player can link one Nintendo Account, browse artwork, see first and last play dates, total minutes and days played, and view Nintendo's most recent 30 recorded play days available in the database.
+A private Nintendo Switch and Switch 2 play journal for anyone who registers. Nuxt 4 renders the dashboard. Better Auth handles passwordless sign-in, sessions and rate limiting. Resend delivers one-time sign-in links and account deletion codes. Each player can link one Nintendo Account, browse artwork, see first and last play dates, total minutes and days played, and view Nintendo's most recent 30 recorded play days available in the database.
 
 ## Local use
 
@@ -15,11 +15,19 @@ For live data, use a dedicated Neon database. This workspace has a private local
 | SWITCHLOG_KEY | Stable 64-character hex key for AES-256-GCM encryption. Losing it requires players to reconnect. |
 | CRON_SECRET | Random secret sent by Vercel as a bearer token |
 | BETTER_AUTH_URL | Local origin or canonical HTTPS origin. Production uses VERCEL_PROJECT_PRODUCTION_URL by default. |
+| RESEND_API_KEY | Server-only Resend API key with permission to send email from the verified domain. |
+| RESEND_FROM_EMAIL | A bare sender address such as `login@yourdomain.com`. Switchlog adds the display name. |
 | SYNC_WINDOW_MINUTES | Defaults to 360. Accepts integers from 5 to 1440. |
 
-Run `bun run db:migrate` and restart `bun run dev`. Migrations create Better Auth's tables followed by two application tables. The Vercel production build runs these migrations automatically after the Nuxt build. Preview deployments skip migrations. Use a separate database branch and secrets for nonproduction work.
+Run `bun run db:migrate` and restart `bun run dev`. Migrations create Better Auth's tables followed by two application tables. Vercel runs these migrations during production builds. Preview deployments skip migrations. Use a separate database branch and secrets for nonproduction work.
 
 Signed-out visits skip session and library queries when the browser has no Better Auth session cookie. A standard direct Neon endpoint is converted to its pooled hostname automatically. For a session or library error, check the Vercel function logs for `Switchlog request failed` and the stage and error code. No credentials are included in this diagnostic.
+
+## Email sign-in
+
+[Verify a sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction). Configure both Resend variables in Vercel Production. Keep link tracking disabled for authentication emails. Set BETTER_AUTH_URL to the canonical HTTPS origin when using a custom domain. Do not copy the localhost value into production.
+
+New and returning players use the same email form. [Better Auth magic links](https://www.better-auth.com/docs/plugins/magic-link) expire after ten minutes and are consumed once. The verification table stores a digest of the sign-in token. First use creates a verified account. Returning players keep their account ID and Nintendo data. Password sign-in and registration routes are disabled. Account deletion requires entering a separate confirmation code emailed to the signed-in user. Never log email links, verification codes or API keys.
 
 ## Nintendo connection
 
@@ -30,7 +38,7 @@ Signed-out visits skip session and library queries when the browser has no Bette
 
 This is an unofficial integration with the [Nintendo Store Play Activity interface](https://github.com/robtme/nintendo-go). The connection uses the My Nintendo app's account flow and can request access to additional profile information such as email, linked IDs and Mii data. Switchlog only persists the identity digest, encrypted credential and activity data from Nintendo. An operator with both the database and encryption key can use the Nintendo session. Never log request bodies or cookies. Review Nintendo's terms and obtain appropriate authorization before operating this for other people. A supported partner login would be preferable for public distribution.
 
-Nintendo can change this interface or revoke a session. Live authorization needs verification on a real account. [Nintendo explains](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/) that activity can take a day to appear. The initial history and recent daily breakdown depend on what Nintendo returns. Empty or malformed responses keep the previous snapshot and set a retry delay. A revoked session prompts the player to reconnect. Email verification and password reset delivery are currently unconfigured.
+Nintendo can change this interface or revoke a session. Live authorization needs verification on a real account. [Nintendo explains](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/) that activity can take a day to appear. The initial history and recent daily breakdown depend on what Nintendo returns. Empty or malformed responses keep the previous snapshot and set a retry delay. A revoked session prompts the player to reconnect.
 
 ## Sync and hosting
 
@@ -40,9 +48,13 @@ Each authenticated visit looks up only the session owner's data. A conditional S
 
 The project targets Singapore. Choose a nearby Neon region. Following [Neon pooling guidance](https://neon.com/docs/connect/connection-pooling) and [Vercel's Fluid Compute guidance](https://vercel.com/kb/guide/connection-pooling-with-functions), one shared node-postgres pool per instance uses up to four connections, a five-second idle timeout and attachDatabasePool. Private responses use no-store. Neon is already the durable cache, so there is no Upstash dependency.
 
-## Checks and deployment
+## CI and deployment
+
+GitHub Actions runs type checking, unit tests and the production handler suite on pull requests and pushes to main. It uses a temporary PostgreSQL engine and simulated Resend and Nintendo calls. No live credentials are needed in GitHub.
+
+Vercel runs `bun run build:vercel` from `vercel.json`. After Nuxt builds successfully, the production job checks configuration, applies [Better Auth migrations](https://www.better-auth.com/docs/concepts/database) and initializes Switchlog tables. Missing production secrets or a database migration error fail the build. The production database role needs schema permissions. Preview and local builds skip this step. GitHub checks run independently of Vercel. No separate production migration command is needed.
 
 - `bun run test` runs the authentication, isolation, Nintendo fixture, lease and deployment guard tests against local PGlite where applicable.
 - `bun run typecheck` checks Nuxt types. `bun run test:production` builds the Vercel bundle and tests its actual HTTP handlers in process with two accounts, a temporary PostgreSQL engine and simulated Nintendo responses.
 - `bun run check:accounts` verifies the live GitHub and Vercel identities and an owned Ripwords team. The script stops if it cannot verify the requested account.
-- `bun run deploy:first` is for the first publication from a clean unlinked Git repository. It verifies accounts, migrates the configured database, creates and links the scoped Switchlog project, sets production secrets, creates a private GitHub repository, connects Git and deploys. It does not provision Neon. For an existing deployment use the linked Git workflow. Keep secrets outside Git.
+- `bun run deploy:first` is for the first publication from a clean unlinked Git repository. It verifies accounts, creates and links the scoped Switchlog project, sets production secrets, creates a private GitHub repository, connects Git and deploys. It does not provision Neon. For an existing deployment use the linked Git workflow. Keep secrets outside Git.

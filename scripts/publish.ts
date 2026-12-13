@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { verifiedTeam } from './account.ts'
-import { migrate } from './schema.ts'
+import { mailConfigured } from '../server/utils/mail.ts'
 import { configured } from '../server/utils/vault.ts'
 import { pooledUrl, windowMinutes } from '../server/utils/store.ts'
 
@@ -30,7 +30,7 @@ async function main() {
   if (!url || !/^[^.]+-pooler\..+\.neon\.tech$/.test(new URL(url).hostname))
     throw Error('A pooled Neon DATABASE_URL is required.')
   if (!configured()) throw Error('Set SWITCHLOG_KEY and BETTER_AUTH_SECRET before publishing.')
-  await migrate()
+  if (!mailConfigured()) throw Error('Set RESEND_API_KEY and RESEND_FROM_EMAIL before publishing.')
   const vc = (...args: string[]) =>
     execFileSync('vercel', [...args, '--scope', team.id], { stdio: 'inherit' })
   vc('project', 'create', name)
@@ -40,6 +40,8 @@ async function main() {
   const vars = {
     DATABASE_URL: url,
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
+    RESEND_API_KEY: process.env.RESEND_API_KEY,
+    RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL,
     CRON_SECRET: process.env.CRON_SECRET || randomBytes(32).toString('hex'),
     SWITCHLOG_KEY: process.env.SWITCHLOG_KEY,
     SYNC_WINDOW_MINUTES: String(windowMinutes())

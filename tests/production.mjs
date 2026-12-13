@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
@@ -8,6 +9,8 @@ Object.assign(process.env, {
   BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
   SWITCHLOG_KEY: randomBytes(32).toString('hex'),
   CRON_SECRET: 'testing',
+  RESEND_API_KEY: 're_test',
+  RESEND_FROM_EMAIL: 'login@switchlog.example',
   DATABASE_URL: 'postgresql://localhost/test',
   BETTER_AUTH_URL: 'https://switchlog.example'
 })
@@ -30,6 +33,16 @@ process.env.VERCEL_ENV = 'preview'
 await import('../scripts/migrate.ts?preview')
 assert.equal((await db.query("SELECT to_regclass('public.players') AS players")).rows[0].players, null)
 process.env.VERCEL_ENV = 'production'
+delete process.env.RESEND_API_KEY
+await assert.rejects(import('../scripts/migrate.ts?missing-mail'), /RESEND_API_KEY/)
+process.env.RESEND_API_KEY = 're_test'
+const failedMigration = spawnSync(process.execPath, ['scripts/migrate.ts', '--vercel'], {
+  encoding: 'utf8',
+  env: { ...process.env, DATABASE_URL: 'invalid-database-secret' }
+})
+assert.equal(failedMigration.status, 1)
+assert.match(failedMigration.stderr, /Switchlog database migration failed/)
+assert.doesNotMatch(failedMigration.stdout + failedMigration.stderr, /invalid-database-secret/)
 await import('../scripts/migrate.ts?production')
 process.argv.pop()
 const appFile = new URL(root + 'chunks/nitro/nitro.mjs', import.meta.url)
@@ -51,9 +64,10 @@ const call = async (url, cookie = '', body, extra = {}) => {
     },
     body: body ? Buffer.from(JSON.stringify(body)) : undefined
   })
-  console.log(url, response.status)
+  console.log(url.split('?')[0], response.status)
   return {
     status: response.status,
+    location: response.headers.location,
     body: String(response.body),
     cookie: [response.headers['set-cookie']]
       .flat()
@@ -62,14 +76,34 @@ const call = async (url, cookie = '', body, extra = {}) => {
       .join('; ')
   }
 }
+const messages = []
+const delivery = async (url, options) => {
+  assert.equal(String(url), 'https://api.resend.com/emails')
+  assert.equal(options.headers.Authorization, 'Bearer re_test')
+  messages.push(JSON.parse(options.body))
+  return Response.json({ id: 'delivery' })
+}
+globalThis.fetch = delivery
 const signUp = async (name) => {
-  const r = await call('/api/auth/sign-up/email', '', {
-    name,
-    email: name + '@example.com',
-    password: randomBytes(15).toString('hex')
-  })
+  const email = name.toLowerCase() + '@example.com'
+  const r = await call('/api/auth/sign-in/magic-link', '', { email, callbackURL: '/' })
   assert.equal(r.status, 200)
-  return r.cookie
+  assert.equal(r.cookie, '')
+  const message = messages.pop()
+  assert.deepEqual(message.to, [email])
+  assert.equal(message.from, 'Switchlog <login@switchlog.example>')
+  const link = new URL(message.text.split('\n')[1])
+  assert.equal(link.origin, 'https://switchlog.example')
+  assert.equal(link.pathname, '/api/auth/magic-link/verify')
+  assert.ok(!r.body.includes(link.searchParams.get('token')))
+  const verified = await call(link.pathname + link.search)
+  assert.equal(verified.status, 302)
+  assert.equal(verified.location, 'https://switchlog.example/')
+  assert.ok(verified.cookie)
+  const replay = await call(link.pathname + link.search)
+  assert.match(replay.location, /link=invalid/)
+  assert.equal(replay.cookie, '')
+  return verified.cookie
 }
 // No cookie means no auth instance, connection pool or Nintendo call, even if
 // the deployment's connection string would throw during pool initialization.
@@ -79,7 +113,8 @@ for (const cookies of ['', 'analytics=unrelated']) {
   const guest = await call('/', cookies)
   assert.equal(guest.status, 200)
   assert.match(guest.body, /Sign in to Switchlog/)
-  assert.match(guest.body, /Create account/)
+  assert.match(guest.body, /Email me a sign-in link/)
+  assert.doesNotMatch(guest.body, /Switchlog password|re_test|login@switchlog.example/)
   assert.match(guest.body, /href="\/favicon.svg"/)
   assert.doesNotMatch(guest.body, /Play overview|Waiting for playtimes|Awaiting first sync|Try again/)
   assert.equal(JSON.parse((await call('/api/library', cookies)).body).state, 'guest')
@@ -95,13 +130,17 @@ assert.equal(
 assert.equal((await call('/api/cron')).status, 401)
 assert.equal((await call('/api/history')).status, 401)
 assert.equal((await call('/api/nintendo/start', '', {})).status, 401)
+for (const path of ['sign-in/email', 'sign-up/email']) {
+  assert.equal((await call('/api/auth/' + path, '', {})).status, 404)
+}
 const cookie = await signUp('Alice')
 assert.match((await call('/', cookie)).body, /Link your Nintendo Account/)
 const link = await call('/api/nintendo/start', cookie, {})
 const url = new URL(JSON.parse(link.body).url)
 const callback =
   url.searchParams.get('redirect_uri') + '#session_token_code=mock&state=' + url.searchParams.get('state')
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, options) => {
+  if (String(url) === 'https://api.resend.com/emails') return delivery(url, options)
   if (String(url).endsWith('/api/session_token'))
     return Response.json({ session_token: 'secret-nintendo-one' })
   if (String(url).endsWith('/api/token')) return Response.json({ access_token: 'access' })

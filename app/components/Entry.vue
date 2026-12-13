@@ -1,32 +1,52 @@
 <script setup lang="ts">
 import { authClient } from '../utils/client'
 const props = defineProps<{ guest: boolean; reconnect: boolean }>()
-const register = ref(false)
-const name = ref('')
 const email = ref('')
-const password = ref('')
+const sent = ref(false)
 const busy = ref(false)
-const message = ref('')
+const message = ref(
+  useRequestURL().searchParams.get('link') === 'invalid'
+    ? 'This sign-in link has expired or was already used. Request a new one.'
+    : ''
+)
+const cooldown = ref(0)
+let timer: ReturnType<typeof setInterval> | undefined
+onUnmounted(() => clearInterval(timer))
+
+function waitToResend() {
+  clearInterval(timer)
+  cooldown.value = 60
+  timer = setInterval(() => {
+    if (--cooldown.value <= 0) clearInterval(timer)
+  }, 1000)
+}
+
 const url = ref('')
 const callback = ref('')
 const consent = ref(false)
 const headers = { 'x-switchlog': '1' }
 
 async function submit() {
+  if (busy.value || (props.guest && cooldown.value > 0 && sent.value)) return
   busy.value = true
   message.value = ''
   try {
     if (props.guest) {
-      const values = { email: email.value.trim(), password: password.value }
-      const result = register.value
-        ? await authClient().signUp.email({ ...values, name: name.value.trim() })
-        : await authClient().signIn.email(values)
+      const result = await authClient().signIn.magicLink({
+        email: email.value.trim().toLowerCase(),
+        callbackURL: '/',
+        errorCallbackURL: '/?link=invalid'
+      })
       if (result.error) {
-        message.value = register.value
-          ? 'Couldn’t create your account. Check the details or try signing in.'
-          : 'Couldn’t sign in. Check your email and password.'
+        message.value =
+          result.error.status === 429
+            ? 'Too many requests. Please wait a minute before trying again.'
+            : 'Couldn’t send a sign-in link. Please check your email address and try again.'
         return
       }
+      sent.value = true
+      waitToResend()
+      return
     } else if (!url.value) {
       const link = await $fetch('/api/nintendo/start', { method: 'POST', headers })
       url.value = link.url
@@ -50,10 +70,9 @@ async function submit() {
     busy.value = false
   }
 }
-function changeMode() {
-  register.value = !register.value
+function changeEmail() {
+  sent.value = false
   message.value = ''
-  password.value = ''
 }
 </script>
 
@@ -65,28 +84,41 @@ function changeMode() {
     </div>
     <form @submit.prevent="submit">
       <template v-if="guest">
-        <h2>{{ register ? 'Create an account' : 'Sign in to Switchlog' }}</h2>
-        <label v-if="register"
-          >Display name<input v-model.trim="name" autocomplete="nickname" required maxlength="40"
-        /></label>
-        <label>Email<input v-model="email" type="email" autocomplete="email" required /></label>
-        <label
-          >Switchlog password<input
-            v-model="password"
-            type="password"
-            :autocomplete="register ? 'new-password' : 'current-password'"
-            minlength="10"
-            required
-            :placeholder="register ? 'At least 10 characters' : ''"
-        /></label>
-        <button class="primary" :disabled="busy">{{ register ? 'Create account' : 'Sign in' }}</button>
-        <button
-          type="button"
-          class="alternate"
-          @click="changeMode"
-        >
-          {{ register ? 'Already registered? Sign in' : 'New here? Create account' }}
-        </button>
+        <template v-if="sent">
+          <UIcon name="i-lucide-mail-check" class="size-9 text-primary" />
+          <h2>Check your inbox</h2>
+          <p role="status" class="recipient">
+            We sent a one-time link to <strong>{{ email }}</strong
+            >. It expires in 10 minutes.
+          </p>
+          <button class="primary" :disabled="busy || cooldown > 0">
+            {{ busy ? 'Sending…' : cooldown ? 'Resend in ' + cooldown + 's' : 'Resend link' }}
+          </button>
+          <button type="button" class="alternate" :disabled="busy" @click="changeEmail">
+            Use another email
+          </button>
+        </template>
+        <template v-else>
+          <h2>Sign in to Switchlog</h2>
+          <p>
+            Enter your email for a one-time sign-in link. If you’re new, opening the link creates your
+            account.
+          </p>
+          <label
+            >Email address
+            <input
+              v-model.trim="email"
+              type="email"
+              autocomplete="email"
+              placeholder="you@example.com"
+              :disabled="busy"
+              required
+            />
+          </label>
+          <button class="primary" :disabled="busy">
+            {{ busy ? 'Sending…' : 'Email me a sign-in link' }}
+          </button>
+        </template>
       </template>
       <template v-else>
         <h2>{{ reconnect ? 'Reconnect Nintendo' : 'Link your Nintendo Account' }}</h2>

@@ -3,10 +3,15 @@ import { authClient } from '../utils/client'
 defineProps<{ name: string; linked: boolean }>()
 const open = ref(false)
 const removing = ref(false)
-const password = ref('')
-const failed = ref(false)
+const codeSent = ref(false)
+const code = ref('')
+const busy = ref(false)
+const message = ref('')
+
 async function action(kind: 'logout' | 'disconnect' | 'delete') {
-  failed.value = false
+  if (busy.value) return
+  busy.value = true
+  message.value = ''
   try {
     if (kind === 'logout' && (await authClient().signOut()).error) throw Error()
     if (kind === 'disconnect') {
@@ -14,51 +19,65 @@ async function action(kind: 'logout' | 'disconnect' | 'delete') {
         return
       await $fetch('/api/nintendo/disconnect', { method: 'POST', headers: { 'x-switchlog': '1' } })
     }
-    if (kind === 'delete' && (await authClient().deleteUser({ password: password.value })).error)
-      throw Error()
+    if (kind === 'delete') {
+      const result = await authClient().deleteUser(codeSent.value ? { token: code.value.trim() } : {})
+      if (result.error) throw Error()
+      if (!codeSent.value) {
+        codeSent.value = true
+        return
+      }
+    }
     window.location.reload()
   } catch {
-    failed.value = true
+    message.value =
+      kind === 'delete' && codeSent.value
+        ? 'Check the code or request a new one.'
+        : 'Couldn’t complete this change. Please try again.'
   } finally {
-    password.value = ''
+    busy.value = false
   }
 }
 function settings() {
   open.value = true
   removing.value = false
-  failed.value = false
+  codeSent.value = false
+  code.value = ''
+  message.value = ''
 }
 </script>
 
 <template>
-  <button
-    class="profile"
-    aria-label="Account settings"
-    @click="settings"
-  >
+  <button class="profile" aria-label="Account settings" @click="settings">
     <span class="avatar" aria-hidden="true" /><span>{{ name }}</span
     ><UIcon name="i-lucide-chevron-down" />
   </button>
   <USlideover v-model:open="open" title="Account settings" :description="name">
     <template #body>
       <div class="account">
-        <button class="control" @click="action('logout')">Sign out</button>
-        <button v-if="linked" class="control" @click="action('disconnect')">
+        <button class="control" :disabled="busy" @click="action('logout')">Sign out</button>
+        <button v-if="linked" class="control" :disabled="busy" @click="action('disconnect')">
           Disconnect Nintendo and erase play data
         </button>
         <button v-if="!removing" class="alternate" @click="removing = true">Delete Switchlog account</button>
         <form v-else @submit.prevent="action('delete')">
-          <p>This permanently deletes your account and stored activity.</p>
-          <label
-            >Switchlog password<input
-              v-model="password"
-              type="password"
-              required
-              autocomplete="current-password"
-          /></label>
-          <button class="primary">Permanently delete account</button>
+          <p>Confirming deletion permanently removes your account and stored activity.</p>
+          <template v-if="codeSent">
+            <p>We emailed you a confirmation code. It expires in 10 minutes.</p>
+            <label
+              >Deletion code<input
+                v-model.trim="code"
+                autocomplete="one-time-code"
+                autocapitalize="off"
+                spellcheck="false"
+                required
+            /></label>
+          </template>
+          <button class="primary" :disabled="busy">
+            {{ codeSent ? 'Permanently delete account' : 'Email deletion code' }}
+          </button>
+          <button type="button" class="alternate" :disabled="busy" @click="settings">Cancel</button>
         </form>
-        <p v-if="failed" role="alert">Couldn’t complete this change. Check your credentials and try again.</p>
+        <p v-if="message" role="alert">{{ message }}</p>
       </div>
     </template>
   </USlideover>

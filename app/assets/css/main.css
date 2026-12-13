@@ -776,3 +776,7 @@ form [role='alert'] {
     font-size: 14px;
   }
 }
+.recipient {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

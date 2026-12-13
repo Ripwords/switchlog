@@ -12,7 +12,7 @@ export default defineEventHandler(async (event): Promise<Library> => {
     const user = await viewer(event)
     if (!user) return { ...empty, state: 'guest' }
     stage = 'library'
-    return { ...(await sync(database(), user.id)), name: user.name }
+    return { ...(await sync(database(), user.id)), name: user.name.trim() || 'Player' }
   } catch (error) {
     const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
     console.error('Switchlog request failed', {
