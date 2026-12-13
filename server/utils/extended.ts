@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { Database } from './store.ts'
 import { digest, seal, unseal } from './vault.ts'
-import { monthlyDays, recentDays, reportClient, type Connection } from './reports.ts'
+import { monthlyDays, recentDays, reportClient, todayGames, type Connection } from './reports.ts'
+import { calendarDate } from '../../shared/calendar.ts'
 import { SignInRequired } from './nintendo.ts'
 import type { Activity } from '../../shared/library.ts'
 
@@ -17,6 +18,7 @@ export async function extendedSchema(db: Database) {
     state text NOT NULL DEFAULT 'pending', due timestamptz DEFAULT now(),
     lease uuid, lease_until timestamptz, manual_after timestamptz
   )`)
+  await db.query('ALTER TABLE extended_history ADD COLUMN IF NOT EXISTS today_activity jsonb')
   await db.query(
     'ALTER TABLE play_days ADD COLUMN IF NOT EXISTS extension text REFERENCES extended_history(player) ON DELETE CASCADE'
   )
@@ -34,7 +36,7 @@ export async function connectHistory(db: Database, id: string, connection: Conne
   const { rows } = await db.query(
     `INSERT INTO extended_history (player,credential,selection) VALUES ($1,$2,$3)
     ON CONFLICT (player) DO UPDATE SET credential=excluded.credential, lease=NULL,
-      lease_until=NULL, state='pending', due=now()
+      lease_until=NULL, state='pending', due=now(), today_activity=NULL
     WHERE extended_history.selection=excluded.selection RETURNING player`,
     [id, secret, selection]
   )
@@ -101,6 +103,7 @@ export async function fetchHistory(
     const done = new Set(completed)
     let pending = false
     let days: Record<string, Activity[]> = {}
+    let today: Activity[] | undefined
     let found = false
     if (month) {
       const report = await api.monthly(device, month)
@@ -109,6 +112,7 @@ export async function fetchHistory(
     } else {
       const [daily, catalog] = await Promise.all([api.daily(device), api.catalog(device)])
       days = recentDays(daily, profile)
+      today = todayGames(daily, profile, calendarDate(), days)
       const todo = catalog.months.filter((m) => !done.has(m))
       // Bound each invocation. Persist the cursor with the dates so another visit or cron can resume.
       const batch = todo.slice(0, 3)
@@ -121,7 +125,7 @@ export async function fetchHistory(
       pending = todo.length > batch.length
     }
     const state = pending ? 'pending' : 'ready'
-    return { id, state, completed: [...done], days, found }
+    return { id, state, completed: [...done], days, today, found }
   } catch (error) {
     return { id, state: error instanceof SignInRequired ? 'reconnect' : 'failed', found: false }
   }
@@ -139,13 +143,14 @@ export async function saveHistories(
   const { rows } = await db.query(
     `WITH owner AS (
       UPDATE extended_history h SET lease=NULL, lease_until=NULL,
+        today_activity=CASE WHEN $4 THEN h.today_activity ELSE i.today END,
         completed=coalesce(i.completed,h.completed),
         state=CASE WHEN $4 AND i.state!='reconnect' THEN h.state ELSE i.state END,
         due=CASE WHEN i.state='reconnect' THEN NULL WHEN $4 THEN h.due
           WHEN i.state='failed' THEN now()+interval '15 minutes'
           WHEN i.state='pending' THEN now() ELSE now()+$3 * interval '1 minute' END,
         synced=CASE WHEN $4 OR i.state IN ('failed','reconnect') THEN h.synced ELSE now() END
-      FROM jsonb_to_recordset($2::jsonb) AS i(id text,state text,completed jsonb,days jsonb)
+      FROM jsonb_to_recordset($2::jsonb) AS i(id text,state text,completed jsonb,days jsonb,today jsonb)
       WHERE h.player=i.id AND h.lease=$1 RETURNING h.player,i.days
     ), written AS (
       INSERT INTO play_days(player,played,activity,extension)

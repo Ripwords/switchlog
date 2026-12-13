@@ -5,6 +5,11 @@ export interface CalendarPage {
   activity: Activity[]
 }
 
+const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kuala_Lumpur' })
+export function calendarDate(time = Date.now()) {
+  return dayFormat.format(time)
+}
+
 // playedDate is a calendar day supplied by Nintendo, not a timestamp.
 export function validDay(value: unknown): value is string {
   if (typeof value !== 'string' || !/^20\d\d-\d{2}-\d{2}$/.test(value)) return false

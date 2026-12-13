@@ -157,17 +157,33 @@ export function monthlyDays(report: Json, profile: string, month: string): Repor
   }
   return result
 }
+function playerGames(day: Json, profile: string): Activity[] {
+  const person = players(day).find((p) => p.id === profile)?.person
+  return list(person?.playedGames ?? []).flatMap((row) => {
+    const meta = object(row.meta)
+    const item = game(day.date, meta.applicationId, meta.title, row.playingTime)
+    return item ? [item] : []
+  })
+}
+
+// An in-progress day can already have per-game times. Keep those out of
+// the permanent calendar, and tolerate an incomplete provisional response.
+export function todayGames(daily: Json[], profile: string, today: string, days: Reports) {
+  if (days[today]) return days[today]
+  const pending = daily.find((day) => day.date === today && day.result === 'CALCULATING')
+  if (!pending) return []
+  try {
+    return playerGames(pending, profile)
+  } catch {
+    return []
+  }
+}
+
 export function recentDays(daily: Json[], profile: string): Reports {
   const result: Reports = {}
   for (const day of daily) {
     if (day.result === 'CALCULATING') continue
-    const person = players(day).find((p) => p.id === profile)?.person
-    if (!person) continue
-    for (const row of list(person.playedGames ?? [])) {
-      const meta = object(row.meta)
-      const item = game(day.date, meta.applicationId, meta.title, row.playingTime)
-      if (item) (result[item.date] ??= []).push(item)
-    }
+    for (const item of playerGames(day, profile)) (result[item.date] ??= []).push(item)
   }
   return result
 }

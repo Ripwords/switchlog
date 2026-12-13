@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PGlite } from '@electric-sql/pglite'
 import { randomBytes } from 'node:crypto'
-import { initialize, linkPlayer, sync, historyFor, scheduled } from '../server/utils/store.ts'
+import { initialize, linkPlayer, sync, historyFor, manualSync, scheduled } from '../server/utils/store.ts'
+import { calendarDate } from '../shared/calendar.ts'
 import { connectHistory, syncHistory } from '../server/utils/extended.ts'
 import { monthlyDays, recentDays } from '../server/utils/reports.ts'
 
@@ -16,6 +17,82 @@ test('only completed player records are included and month mismatches fail close
   assert.throws(() =>
     monthlyDays({ players: [{ profile, summary: { dailyStats: [day] } }] }, 'personal', '2025-11')
   )
+})
+
+test('a fresh highlight uses today’s selected player and latest game without replacing Store days', async (t) => {
+  process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
+  const db = new PGlite()
+  t.after(() => db.close())
+  await db.exec('CREATE TABLE "user" (id text PRIMARY KEY); INSERT INTO "user" VALUES (1)')
+  await initialize(db)
+  await linkPlayer(db, '1', 'na', 'store')
+  await connectHistory(db, '1', { session: 'private', device: 'console', profile: 'personal' })
+  const date = calendarDate()
+  const played = new Date().toISOString()
+  const lake = {
+    id: 'Switch/' + item.meta.applicationId,
+    title: 'Lake',
+    minutes: 300,
+    platform: 'Switch',
+    first: null,
+    played,
+    days: 7,
+    image: null
+  }
+  const hill = { ...lake, id: 'Switch/0100000000000002', title: 'Hill', played: null }
+  const other = { meta: { applicationId: '0100000000000002', title: 'Hill' }, playingTime: 120 }
+  let daily = {
+    date,
+    result: 'CALCULATING',
+    players: [
+      { profile: { playerId: 'other' }, playedGames: [{ ...item, playingTime: 180 }] },
+      { profile, playedGames: [other, item] }
+    ]
+  }
+  const fake: typeof fetch = async (url) => {
+    if (String(url).endsWith('/api/token')) return Response.json({ id_token: 'test', access_token: 'test' })
+    if (String(url).includes('fetchDailySummaries')) return Response.json({ dailySummaries: [daily] })
+    if (String(url).includes('fetchMonthlySummary')) return Response.json({ summary: null })
+    return Response.json({ available: [] })
+  }
+  t.mock.method(globalThis, 'fetch', fake)
+  async function refresh(increase: number) {
+    await db.query(
+      "UPDATE players SET synced=now()-interval '1 hour', manual_after=NULL, games=$1 WHERE id='1'",
+      [JSON.stringify([lake, hill])]
+    )
+    const snapshot = await manualSync(db, '1', async () => ({
+      games: [hill, { ...lake, minutes: lake.minutes + increase }],
+      daily: { [date]: [{ date, title: 'Lake', minutes: 42, gameId: lake.id }] },
+      updated: null
+    }))
+    assert.ok('games' in snapshot)
+    assert.equal(snapshot.extended?.state, 'ready')
+    assert.equal(snapshot.activity?.[0]?.minutes, 42)
+    return snapshot.recentPlay
+  }
+  const recent = await refresh(2)
+  assert.equal(recent?.basis, 'today')
+  assert.equal(recent?.gameId, lake.id)
+  assert.equal(recent?.minutes, 31)
+  assert.ok(recent.expiresAt <= Date.parse(date + 'T00:00:00+08:00') + 86_400_000)
+  await syncHistory(db, '1', 360, '2025-05', fake)
+  assert.deepEqual((await sync(db, '1')).recentPlay, recent)
+  await db.exec("UPDATE extended_history SET synced=now()-interval '20 minutes'")
+  assert.equal((await sync(db, '1')).recentPlay, undefined)
+
+  daily = { date, result: 'DONE', players: [{ profile, playedGames: [other, { ...item, playingTime: 15 }] }] }
+  assert.equal((await refresh(2))?.minutes, 15)
+  daily.players[0]!.playedGames = [other, { ...item, playingTime: 14 }]
+  assert.equal(await refresh(60), undefined)
+  daily.players[0]!.playedGames = [other]
+  assert.equal(await refresh(60), undefined)
+  daily = { ...daily, date: '2025-12-03', players: day.players }
+  assert.equal(await refresh(60), undefined)
+  await db.exec('DELETE FROM extended_history')
+  const fallback = (await sync(db, '1')).recentPlay
+  assert.equal(fallback?.basis, 'sinceSync')
+  assert.equal(fallback?.minutes, 60)
 })
 test('a failed sync backs off, an expired session prompts reconnection, and Store dates survive disconnect', async (t) => {
   process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')

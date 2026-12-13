@@ -1,9 +1,9 @@
 import { extendedSchema, fetchHistory, saveHistories } from './extended.ts'
-import { monthOffset, type CalendarPage } from '../../shared/calendar.ts'
+import { calendarDate, monthOffset, playDays, type CalendarPage } from '../../shared/calendar.ts'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { attachDatabasePool } from '@vercel/functions'
-import type { Activity, Game, Library, PlayerProfile } from '../../shared/library.ts'
+import type { Activity, Game, Library, PlayerProfile, RecentPlay } from '../../shared/library.ts'
 import { pull, SignInRequired } from './nintendo.ts'
 import { digest, seal, unseal } from './vault.ts'
 
@@ -243,6 +243,40 @@ export async function manualSync(
   return loadLibrary(db, id)
 }
 
+const highlightWindow = 15 * 60_000
+const minimumMinutes = 15
+
+function recentHighlight(row: Record<string, unknown>, synced: string | null): RecentPlay | undefined {
+  const recent = row.recent_play as { gameId: string; minutes: number | null } | null
+  if (!recent || !synced || row.failed || row.reconnect || row.busy) return
+  const { gameId } = recent
+  const now = Date.now()
+  const expiresAt = Date.parse(synced) + highlightWindow
+  if (expiresAt <= now) return
+  const history = row.extended as Library['extended']
+  if (!history) {
+    if (recent.minutes === null || recent.minutes < minimumMinutes) return
+    return { gameId, minutes: recent.minutes, basis: 'sinceSync', expiresAt }
+  }
+
+  // The Store identifies the latest game. Only the selected player's fresh
+  // daily report can supply its total, even if the Store owns the calendar day.
+  if (!history.synced || !['ready', 'pending'].includes(history.state)) return
+  const reported = Date.parse(history.synced)
+  const games = row.games as Game[]
+  const played = games.find((game) => game.id === gameId)?.played
+  const today = calendarDate(now)
+  if (!played || Date.parse(played) > reported || calendarDate(Date.parse(played)) !== today) return
+  const midnight = Date.parse(today + 'T00:00:00+08:00') + 86_400_000
+  const until = Math.min(expiresAt, reported + highlightWindow, midnight)
+  if (until <= now) return
+  const activity = (row.today_activity as Activity[] | null) ?? []
+  const day = playDays(activity, games).find((day) => day.date === today)
+  const entry = day?.entries.find((entry) => entry.key === gameId)
+  if (!entry || entry.minutes < minimumMinutes) return
+  return { gameId, minutes: entry.minutes, basis: 'today', expiresAt: until }
+}
+
 async function loadLibrary(db: Database, id: string, fetchGames?: typeof pull): Promise<Library> {
   const minutes = windowMinutes()
   // Return either the work claim or the dashboard. A due visit skips loading
@@ -258,20 +292,21 @@ async function loadLibrary(db: Database, id: string, fetchGames?: typeof pull): 
         RETURNING credential
       )
       SELECT c.credential, CASE WHEN c.credential IS NULL THEN games END AS games,
-        synced, updated, reconnect, profile, recent_play,
-        greatest(0,ceil(extract(epoch FROM manual_after-now())))::int AS wait_seconds,
+        p.synced, updated, reconnect, profile, recent_play,
+        greatest(0,ceil(extract(epoch FROM p.manual_after-now())))::int AS wait_seconds,
         CASE WHEN c.credential IS NULL THEN ${firstDay} END AS first,
         CASE WHEN c.credential IS NULL THEN (
           SELECT json_agg(activity ORDER BY played DESC) FROM (${recentDays}) recent
         ) END AS days,
-        CASE WHEN c.credential IS NULL THEN (
-          SELECT json_build_object('state',CASE WHEN h.lease_until>now() THEN 'syncing'
+        CASE WHEN h.player IS NOT NULL THEN
+          json_build_object('state',CASE WHEN h.lease_until>now() THEN 'syncing'
             WHEN h.due<=now() THEN 'pending' ELSE h.state END,
             'months',jsonb_array_length(h.completed),'synced',h.synced)
-          FROM extended_history h WHERE h.player=$1
-        ) END AS extended,
-        lease_until > now() AS busy, retry_after IS NOT NULL AS failed
-      FROM players LEFT JOIN claimed c ON true WHERE id=$1`,
+        END AS extended,
+        CASE WHEN recent_play IS NOT NULL THEN h.today_activity END AS today_activity,
+        p.lease_until > now() AS busy, retry_after IS NOT NULL AS failed
+      FROM players p LEFT JOIN claimed c ON true
+      LEFT JOIN extended_history h ON h.player=p.id AND c.credential IS NULL WHERE p.id=$1`,
       [id, minutes, lease]
     )
     return rows[0]
@@ -285,19 +320,9 @@ async function loadLibrary(db: Database, id: string, fetchGames?: typeof pull): 
   }
   if (!row) return { state: 'unlinked', games: [], synced: null, updated: null, windowMinutes: minutes }
   const profile = row.profile as PlayerProfile | null
-  const recent = row.recent_play as { gameId: string; minutes: number | null } | null
   const synced = row.synced ? new Date(String(row.synced)).toISOString() : null
-  const expiresAt = synced ? Date.parse(synced) + 15 * 60_000 : 0
   return {
-    recentPlay:
-      recent?.minutes &&
-      recent.minutes >= 15 &&
-      expiresAt > Date.now() &&
-      !row.failed &&
-      !row.reconnect &&
-      !row.busy
-        ? { gameId: recent.gameId, minutes: recent.minutes, expiresAt }
-        : undefined,
+    recentPlay: recentHighlight(row, synced),
     extended: (row.extended || undefined) as Library['extended'],
     name: profile?.name || undefined,
     avatar: profile?.avatar ?? null,

@@ -31,6 +31,7 @@ export interface ExtendedStatus {
 export interface RecentPlay {
   gameId: string
   minutes: number
+  basis: 'today' | 'sinceSync'
   expiresAt: number
 }
 

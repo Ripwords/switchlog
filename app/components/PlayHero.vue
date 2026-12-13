@@ -62,9 +62,9 @@ const fact = computed(() => {
     return {
       theme: 'game' as const,
       game: games[selected.value],
-      lead: '',
+      lead: props.recentPlay.basis === 'today' ? 'You played for ' : '',
       highlight: duration(props.recentPlay.minutes),
-      end: ' added since your previous sync.'
+      end: props.recentPlay.basis === 'today' ? ' today.' : ' added since your previous sync.'
     }
   }
   if (turn.value % 2 && games.length) {

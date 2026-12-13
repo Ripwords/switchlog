@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { calendarMonth, monthOffset, type CalendarPage } from '../../shared/calendar'
+import { calendarDate, calendarMonth, monthOffset, type CalendarPage } from '../../shared/calendar'
 import type { createCalendarPages } from '../utils/calendar-pages'
 import { duration } from '../../shared/insights'
 import type { Game, ExtendedStatus } from '../../shared/library'
@@ -12,7 +12,7 @@ const props = defineProps<{
   extended?: ExtendedStatus
 }>()
 const emit = defineEmits<{ changed: [] }>()
-const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date())
+const today = calendarDate()
 const newest = [today, props.initialDay || ''].sort().at(-1)!.slice(0, 7)
 const month = ref((props.initialDay || today).slice(0, 7))
 const earliest = ref(month.value)
