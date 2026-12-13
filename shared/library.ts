@@ -28,7 +28,14 @@ export interface ExtendedStatus {
   months: number
   synced: string | null
 }
+export interface RecentPlay {
+  gameId: string
+  minutes: number
+  expiresAt: number
+}
+
 export interface Library {
+  recentPlay?: RecentPlay
   extended?: ExtendedStatus
   avatar?: string | null
   calendarFirst?: string | null

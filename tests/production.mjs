@@ -198,7 +198,8 @@ globalThis.fetch = async (url, options) => {
         {
           titleId: '1',
           titleName: 'Confidential library',
-          totalPlayedMinutes: 33 + storeRequests,
+          totalPlayedMinutes: storeRequests === 1 ? 34 : 101,
+          lastPlayedAt: new Date(Date.now() - (storeRequests === 1 ? 240 : 10) * 60000).toISOString(),
           platform: 'Nintendo Switch'
         },
         ...Array.from({ length: 100 }, (_, index) => ({
@@ -258,7 +259,11 @@ assert.equal((await call(syncPath, cookie, {}, { 'sec-fetch-site': 'cross-site' 
 assert.equal((await call(syncPath, cookie, {}, { 'x-switchlog': '0' })).status, 403)
 assert.equal(storeRequests, 1)
 assert.equal(snapshot.manualRetryAfter, 0)
+assert.equal(snapshot.recentPlay, undefined)
+assert.doesNotMatch(page, /class="latest"/)
 assert.match(page, /aria-label="Sync now"/)
+// Simulate a manual sync after a substantial play, still inside the visit window.
+await db.exec("UPDATE players SET synced=now()-interval '2 hours'")
 snapshotQueries = 0
 const manual = await call(syncPath, cookie, {})
 assert.equal(manual.status, 200)
@@ -266,7 +271,13 @@ assert.equal(snapshotQueries, 3)
 assert.equal(storeRequests, 2)
 assert.doesNotMatch(manual.body, /secret-nintendo-one|private@nintendo.example/)
 const fresh = JSON.parse(manual.body)
-assert.equal(fresh.games[0].minutes, 35)
+assert.equal(fresh.games[0].minutes, 101)
+assert.equal(fresh.recentPlay.gameId, 'Switch/1')
+assert.equal(fresh.recentPlay.minutes, 67)
+const highlighted = (await call('/', cookie)).body
+assert.match(highlighted, /class="latest"[^>]*>Last played/)
+assert.match(highlighted, /1h 7m<\/strong> added since your previous sync/)
+assert.equal(storeRequests, 2)
 assert.ok(fresh.manualRetryAfter > 0 && fresh.manualRetryAfter <= 60)
 snapshotQueries = 0
 const limited = await call(syncPath, cookie, {})
@@ -448,6 +459,7 @@ assert.equal(snapshotQueries, 4)
 assert.equal(storeRequests, 3)
 assert.equal(dailyRequests, beforeReports + 1)
 assert.equal(JSON.parse(combined.body).extended.state, 'ready')
+assert.equal(JSON.parse(combined.body).recentPlay, undefined)
 assert.doesNotMatch(combined.body, /extended-secret|private-player-id|private-device-id|secret-nintendo-one/)
 assert.equal(monthRequests.length, 4)
 assert.equal((await call(syncPath, cookie, {})).status, 429)

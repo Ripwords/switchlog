@@ -56,6 +56,7 @@ export async function initialize(db: Database) {
   )`)
   await db.query('ALTER TABLE players ADD COLUMN IF NOT EXISTS profile jsonb')
   await db.query('ALTER TABLE players ADD COLUMN IF NOT EXISTS manual_after timestamptz')
+  await db.query('ALTER TABLE players ADD COLUMN IF NOT EXISTS recent_play jsonb')
   await db.query(`CREATE TABLE IF NOT EXISTS play_days (
     player text NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     played date NOT NULL, activity jsonb NOT NULL, PRIMARY KEY (player, played)
@@ -77,7 +78,7 @@ export async function linkPlayer(
   const { rows } = await db.query(
     `INSERT INTO players(id,nintendo,credential,profile) VALUES ($1,$2,$3,$4)
     ON CONFLICT (id) DO UPDATE SET credential=excluded.credential, profile=excluded.profile,
-      reconnect=false, retry_after=NULL, lease=NULL, lease_until=NULL
+      reconnect=false, retry_after=NULL, lease=NULL, lease_until=NULL, recent_play=NULL
     WHERE players.nintendo=excluded.nintendo RETURNING id`,
     [id, digest('nintendo:' + nintendoId), seal(credential, id), profile ? JSON.stringify(profile) : null]
   )
@@ -126,10 +127,35 @@ export async function calendarFor(db: Database, id: string, month: string): Prom
   return { first: row.first as string | null, activity: (row.days as Activity[][] | null)?.flat() ?? [] }
 }
 
+// Pick the newest timestamp before considering duration. A tie cannot tell
+// us which title was last, and a short play must never promote an older game.
+function latestGame(games: Game[]) {
+  let latest: Game | undefined
+  let tied = false
+  for (const game of games) {
+    if (!game.played) continue
+    // The Store parser normalizes timestamps to UTC ISO strings.
+    if (!latest?.played || game.played > latest.played) {
+      latest = game
+      tied = false
+    } else if (game.played === latest.played) tied = true
+  }
+  return tied ? undefined : latest
+}
+
 async function fetchStore(id: string, credential: string, fetchGames: typeof pull) {
   try {
     const result = await fetchGames(unseal(credential, id))
-    return { id, state: 'ready', ...result }
+    const latest = latestGame(result.games)
+    return {
+      id,
+      state: 'ready',
+      ...result,
+      latest_id: latest?.id,
+      latest_minutes: latest?.minutes,
+      latest_played: latest?.played,
+      latest_first: latest?.first
+    }
   } catch (error) {
     return { id, state: error instanceof SignInRequired ? 'reconnect' : 'failed' }
   }
@@ -138,16 +164,27 @@ async function fetchStore(id: string, credential: string, fetchGames: typeof pul
 // Commit snapshots and their daily records together. A replaced lease cannot
 // write any part of the old response, even after a disconnect and relink.
 async function saveStores(db: Database, lease: string, results: Awaited<ReturnType<typeof fetchStore>>[]) {
+  // Compare against the old snapshot in the lease-guarded update. A title
+  // missing from it can start at zero only when its first play is new too.
   await db.query(
     `WITH saved AS (
       UPDATE players p SET games=coalesce(i.games,p.games),
+        recent_play=CASE WHEN i.latest_played>p.synced AND i.latest_played<=now()
+          AND i.latest_played>=now()-interval '24 hours' THEN
+          jsonb_build_object('gameId',i.latest_id,'minutes',i.latest_minutes-coalesce(
+            (SELECT (g->>'minutes')::bigint FROM jsonb_array_elements(p.games) g
+              WHERE g->>'id'=i.latest_id LIMIT 1),
+            CASE WHEN i.latest_first>p.synced THEN 0 END
+          ))
+        END,
         updated=CASE WHEN i.state='ready' THEN i.updated ELSE p.updated END,
         synced=CASE WHEN i.state='ready' THEN now() ELSE p.synced END,
         profile=CASE WHEN i.state='ready' THEN coalesce(i.profile,p.profile,'{}'::jsonb) ELSE p.profile END,
         reconnect=i.state='reconnect', lease=NULL, lease_until=NULL,
         retry_after=CASE WHEN i.state!='ready' THEN now()+interval '15 minutes' END
       FROM jsonb_to_recordset($2::jsonb) AS i(
-        id text,state text,games jsonb,daily jsonb,updated timestamptz,profile jsonb
+        id text,state text,games jsonb,daily jsonb,updated timestamptz,profile jsonb,
+        latest_id text,latest_minutes bigint,latest_played timestamptz,latest_first timestamptz
       )
       WHERE p.id=i.id AND p.lease=$1 RETURNING p.id,i.daily
     ) INSERT INTO play_days(player,played,activity)
@@ -221,7 +258,7 @@ async function loadLibrary(db: Database, id: string, fetchGames?: typeof pull): 
         RETURNING credential
       )
       SELECT c.credential, CASE WHEN c.credential IS NULL THEN games END AS games,
-        synced, updated, reconnect, profile,
+        synced, updated, reconnect, profile, recent_play,
         greatest(0,ceil(extract(epoch FROM manual_after-now())))::int AS wait_seconds,
         CASE WHEN c.credential IS NULL THEN ${firstDay} END AS first,
         CASE WHEN c.credential IS NULL THEN (
@@ -248,14 +285,26 @@ async function loadLibrary(db: Database, id: string, fetchGames?: typeof pull): 
   }
   if (!row) return { state: 'unlinked', games: [], synced: null, updated: null, windowMinutes: minutes }
   const profile = row.profile as PlayerProfile | null
+  const recent = row.recent_play as { gameId: string; minutes: number | null } | null
+  const synced = row.synced ? new Date(String(row.synced)).toISOString() : null
+  const expiresAt = synced ? Date.parse(synced) + 15 * 60_000 : 0
   return {
+    recentPlay:
+      recent?.minutes &&
+      recent.minutes >= 15 &&
+      expiresAt > Date.now() &&
+      !row.failed &&
+      !row.reconnect &&
+      !row.busy
+        ? { gameId: recent.gameId, minutes: recent.minutes, expiresAt }
+        : undefined,
     extended: (row.extended || undefined) as Library['extended'],
     name: profile?.name || undefined,
     avatar: profile?.avatar ?? null,
     games: row.games as Game[],
     calendarFirst: row.first as string | null,
     activity: (row.days as Activity[][] | null)?.flat() ?? [],
-    synced: row.synced ? new Date(String(row.synced)).toISOString() : null,
+    synced,
     updated: row.updated ? new Date(String(row.updated)).toISOString() : null,
     windowMinutes: minutes,
     manualRetryAfter: Number(row.wait_seconds),

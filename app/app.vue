@@ -225,7 +225,14 @@ onUnmounted(() => clearTimeout(timer))
         <p v-if="message" class="notice" role="status">{{ message }}</p>
         <template v-if="games.length">
           <div class="summary">
-            <PlayHero :total="total" :games="games" :top="top" :activity="changes" @select="detail" />
+            <PlayHero
+              :recent-play="data?.recentPlay"
+              :total="total"
+              :games="games"
+              :top="top"
+              :activity="changes"
+              @select="detail"
+            />
             <section class="ranking">
               <h2>Most played</h2>
               <button v-for="(game, index) in top" :key="game.id" @click="detail(game)">

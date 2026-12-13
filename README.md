@@ -29,6 +29,8 @@
 | **Activity** | Browse your last 30 recorded play days with cover art and daily totals. Tap a date to jump to the calendar. |
 | **Calendar** | Explore a monthly heatmap and select a day for a per-game breakdown. |
 
+For 15 minutes after a successful sync, **Last played** leads the rotation if the newest game gained at least 15 minutes. The amount is the increase since the previous sync and can include several sessions. Switchlog skips the highlight on first sync, when timestamps tie, or when the latest play predates the previous sync or is more than a day old. A short play never promotes an older game.
+
 The daily chart covers consecutive calendar days ending on your latest recorded play date. Activity skips gaps, so its 30 play days can span several months.
 
 ## Quick start

@@ -301,3 +301,50 @@ test('manual pulls bypass the visit window, share leases and rate limit each pla
   assert.equal((await sync(db, '1', source)).manualRetryAfter! > 0, true)
   assert.equal(pulls, 4)
 })
+
+test('recent play highlights the newest game only, using the change from the prior successful pull', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString()
+  const lake = { ...sample('Lake').games[0]!, minutes: 500, played: ago(100) }
+  const hill = { ...lake, id: '2', title: 'Hill', minutes: 1000, played: ago(80) }
+  const source =
+    (...games: (typeof lake)[]) =>
+    async () => ({ games, daily: {}, updated: null })
+  const initial = await sync(db, '1', source(lake, hill))
+  assert.equal(initial.recentPlay, undefined)
+  const reset = async () => {
+    await db.query(
+      "UPDATE players SET synced=now()-interval '70 minutes', manual_after=null, games=$1 WHERE id='1'",
+      [JSON.stringify([lake, hill])]
+    )
+  }
+  async function refresh(...games: (typeof lake)[]) {
+    await reset()
+    const snapshot = await manualSync(db, '1', source(...games))
+    assert.ok('games' in snapshot)
+    return snapshot.recentPlay
+  }
+  const long = { ...lake, minutes: 545, played: ago(20) }
+  const short = { ...hill, minutes: 1003, played: ago(2) }
+  assert.equal(await refresh(long, short), undefined)
+  assert.equal(await refresh(long, { ...short, played: long.played }), undefined)
+  assert.equal(await refresh({ ...long, minutes: 514 }, hill), undefined)
+  assert.equal(await refresh({ ...long, played: ago(90) }, hill), undefined)
+  assert.equal(await refresh({ ...long, played: ago(-1) }, hill), undefined)
+  assert.equal(await refresh({ ...long, minutes: 490 }, hill), undefined)
+  const recent = await refresh(hill, { ...long, minutes: 515 })
+  assert.equal(recent?.gameId, '1')
+  assert.equal(recent?.minutes, 15)
+  assert.ok(recent && Math.abs(recent.expiresAt - Date.now() - 900000) < 5000)
+  assert.deepEqual((await sync(db, '1')).recentPlay, recent)
+  await db.exec("UPDATE players SET synced=now()-interval '16 minutes'")
+  assert.equal((await sync(db, '1')).recentPlay, undefined)
+  const newGame = { ...long, id: '3', minutes: 35 }
+  assert.equal(await refresh(lake, hill, newGame), undefined)
+  assert.equal((await refresh(lake, hill, { ...newGame, first: ago(60) }))?.minutes, 35)
+  await reset()
+  await db.exec("UPDATE players SET synced=now()-interval '1 day'")
+  assert.equal((await scheduled(db, source(hill, long))).checked, 1)
+  assert.equal((await sync(db, '1')).recentPlay?.minutes, 45)
+})

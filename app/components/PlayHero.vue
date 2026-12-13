@@ -1,20 +1,72 @@
 <script setup lang="ts">
-import type { Activity, Game } from '../../shared/library'
+import type { Activity, Game, RecentPlay } from '../../shared/library'
 import { duration } from '../../shared/insights'
 import { createShuffle, gameFact, playFacts } from '../../shared/play-facts'
 
-const props = defineProps<{ total: number; games: Game[]; top: Game[]; activity: Activity[] }>()
+const props = defineProps<{
+  total: number
+  games: Game[]
+  top: Game[]
+  activity: Activity[]
+  recentPlay?: RecentPlay
+}>()
 const emit = defineEmits<{ select: [game: Game] }>()
 const root = ref<HTMLElement>()
 const facts = computed(() => playFacts(props.total, props.top, props.games.length, props.activity))
 const played = computed(() => props.games.filter((game) => game.minutes > 0))
 const drawFact = createShuffle()
-const drawGame = createShuffle()
+let drawGame = createShuffle()
 const seed = useState('play-fact-start', () => Math.random())
+// A new qualifying sync leads the rotation once. Count it as the first
+// game draw so the shuffled highlights still cover the other titles.
+const reading = ref(false)
 const turn = ref(0)
-const selected = ref(drawFact(facts.value.length, seed.value))
+const selected = ref(0)
+let expiry: ReturnType<typeof setTimeout> | undefined
+function startRotation() {
+  clearTimeout(expiry)
+  reading.value = false
+  const recent = props.recentPlay
+  const games = played.value
+  const index = recent ? games.findIndex((game) => game.id === recent.gameId) : -1
+  if (recent && index >= 0) {
+    drawGame = createShuffle()
+    // Pick the midpoint of this game's slot for the first draw only.
+    selected.value = drawGame(games.length, (index + 0.5) / games.length)
+    turn.value = -1
+  } else {
+    turn.value = 0
+    selected.value = drawFact(facts.value.length, seed.value)
+  }
+}
+function scheduleExpiry() {
+  clearTimeout(expiry)
+  if (turn.value !== -1 || !props.recentPlay) return
+  const remaining = props.recentPlay.expiresAt - Date.now()
+  if (remaining <= 0) advance()
+  else expiry = setTimeout(advance, remaining)
+}
+startRotation()
+watch(
+  () => props.recentPlay?.expiresAt,
+  () => {
+    if (props.recentPlay) {
+      startRotation()
+      scheduleExpiry()
+    } else if (turn.value === -1) advance()
+  }
+)
 const fact = computed(() => {
   const games = played.value
+  if (turn.value === -1 && props.recentPlay && games[selected.value]) {
+    return {
+      theme: 'game' as const,
+      game: games[selected.value],
+      lead: '',
+      highlight: duration(props.recentPlay.minutes),
+      end: ' added since your previous sync.'
+    }
+  }
   if (turn.value % 2 && games.length) {
     // Vary the fact when the same game comes around on the next pass.
     const pass = Math.floor(turn.value / (2 * games.length))
@@ -24,6 +76,8 @@ const fact = computed(() => {
   return facts.value[selected.value % facts.value.length]!
 })
 function advance() {
+  clearTimeout(expiry)
+  if (turn.value === -1) reading.value = false
   turn.value++
   selected.value =
     turn.value % 2 && played.value.length ? drawGame(played.value.length) : drawFact(facts.value.length)
@@ -33,7 +87,6 @@ const paused = ref(false)
 const reduced = ref(false)
 const inView = ref(false)
 const hidden = ref(true)
-const reading = ref(false)
 const canRotate = computed(() => props.total > 0)
 const playing = computed(
   () => canRotate.value && !paused.value && !reading.value && !hidden.value && inView.value
@@ -42,6 +95,7 @@ let observer: IntersectionObserver | undefined
 let motion: MediaQueryList
 function visibility() {
   hidden.value = document.hidden
+  if (!hidden.value) scheduleExpiry()
 }
 function preference() {
   reduced.value = motion.matches
@@ -59,6 +113,7 @@ onMounted(() => {
   observer.observe(root.value!)
 })
 onBeforeUnmount(() => {
+  clearTimeout(expiry)
   observer?.disconnect()
   document.removeEventListener('visibilitychange', visibility)
   motion.removeEventListener('change', preference)
@@ -92,6 +147,7 @@ watch([playing, turn], ([active], _, cleanup) => {
             @blur="reading = false"
             @click="emit('select', fact.game)"
           >
+            <b v-if="turn === -1" class="latest">Last played</b>
             <span>{{ fact.game.title }}</span
             ><UIcon name="i-lucide-chevron-right" />
           </button>
@@ -242,6 +298,16 @@ html.dark .hero {
   gap: 3px;
   margin-bottom: 2px;
   color: inherit;
+}
+.latest {
+  flex: none;
+  font-size: 0.78em;
+  line-height: 1.5;
+  border-radius: 5px;
+  padding: 1px 6px;
+  margin-right: 4px;
+  color: var(--emphasis);
+  background: color-mix(in srgb, var(--emphasis) 10%, transparent);
 }
 .title span {
   overflow: hidden;
