@@ -282,4 +282,16 @@ input:not([type='checkbox']) {
   width: 100%;
   font-size: 13px;
 }
+@media (max-width: 640px), (pointer: coarse) {
+  summary,
+  .secondary-action {
+    min-height: 44px;
+    padding-block: 11px;
+  }
+  select,
+  input:not([type='checkbox']) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
 </style>

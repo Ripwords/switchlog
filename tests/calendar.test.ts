@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { calendarMonth, monthOffset, validMonth } from '../shared/calendar.ts'
+import { calendarMonth, monthOffset, playDays, validMonth } from '../shared/calendar.ts'
 import type { Game } from '../shared/library.ts'
 
 const games: Game[] = ['Switch', 'Switch 2'].map((platform, i) => ({
@@ -53,4 +53,31 @@ test('calendar groups daily games without merging editions or inventing playtime
   )
   assert.equal(month.days[3]?.entries[0]?.image, null)
   assert.equal(month.days[1]?.entries.length, 0)
+})
+
+test('Activity groups by recorded date across month boundaries and matches the calendar', () => {
+  const records = [
+    { date: '2025-12-31', title: 'Earlier', minutes: 30, image: 'old' },
+    { date: '2026-01-01', title: 'Lake', gameId: 'Switch/123', minutes: 10 },
+    { date: '2026-01-01', title: 'Lake', gameId: 'Switch 2/123', minutes: 65 },
+    { date: '2026-01-01', title: 'Lake', gameId: 'Switch/123', minutes: 5 }
+  ]
+  const days = playDays(records, games)
+  assert.deepEqual(
+    days.map((d) => [d.date, d.minutes]),
+    [
+      ['2026-01-01', 80],
+      ['2025-12-31', 30]
+    ]
+  )
+  assert.deepEqual(
+    days[0]?.entries.map((e) => [e.image, e.minutes]),
+    [
+      ['image-1', 65],
+      ['image-0', 15]
+    ]
+  )
+  assert.equal(days[1]?.entries[0]?.image, 'old')
+  assert.deepEqual(days[0]?.entries, calendarMonth('2026-01', records, games).days[0]?.entries)
+  assert.deepEqual(playDays([], games), [])
 })

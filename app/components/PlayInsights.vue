@@ -188,6 +188,7 @@ function changeGrouping(key: keyof typeof breakdowns) {
   align-items: center;
 }
 .chart-head {
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 6px;
 }
@@ -375,10 +376,12 @@ function changeGrouping(key: keyof typeof breakdowns) {
     padding: 16px;
   }
   .segments button {
+    min-height: 36px;
+    min-width: 38px;
     padding-inline: 7px;
   }
   .plot {
-    margin-left: 32px;
+    margin-inline: 35px 16px;
   }
   .plot:not(.dense) .column:nth-child(2n + 5) span {
     display: none;
@@ -394,13 +397,16 @@ function changeGrouping(key: keyof typeof breakdowns) {
     font-size: 10px;
   }
   .legend button {
+    min-height: 40px;
     padding-inline: 4px;
   }
 }
 @media (max-width: 375px) {
-  .chart-head {
-    flex-wrap: wrap;
+  .plot.dense .column:nth-child(11) span,
+  .plot.dense .column:nth-child(26) span {
+    display: none;
   }
+
   .chart {
     padding: 12px;
   }

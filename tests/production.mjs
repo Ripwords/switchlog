@@ -16,6 +16,37 @@ Object.assign(process.env, {
 })
 const db = new PGlite()
 const root = '../.vercel/output/functions/__fallback.func/'
+const asset = (name) => readFileSync(new URL('../.vercel/output/static/' + name, import.meta.url))
+const manifest = JSON.parse(asset('manifest.webmanifest'))
+assert.equal(manifest.start_url, '/')
+assert.equal(manifest.display, 'standalone')
+for (const size of [192, 512]) {
+  const icon = manifest.icons.find((icon) => icon.sizes === size + 'x' + size)
+  const png = asset(icon.src.slice(1))
+  assert.equal(png.readUInt32BE(16), size)
+  assert.equal(png.readUInt32BE(20), size)
+}
+const worker = asset('sw.js').toString()
+const precached = Array.from(worker.matchAll(/\burl:"([^"]+)",revision:/g), (match) => match[1])
+assert.ok(precached.includes('offline.html'))
+assert.match(worker, /fallbackURL:"\/offline\.html"/)
+assert.match(worker, /\.NetworkOnly\(/)
+for (const path of precached) {
+  assert.ok(
+    path.startsWith('_nuxt/') ||
+      [
+        'offline.html',
+        'mark.svg',
+        'controls.svg',
+        'dusk.png',
+        'manifest.webmanifest',
+        'icon-192.png',
+        'icon-512.png'
+      ].includes(path),
+    path
+  )
+  assert.ok(asset(path).length > 0)
+}
 const pg = createRequire(new URL(root + 'index.mjs', import.meta.url))('pg')
 async function query(sql, params) {
   const res = await db.query(sql, params)
@@ -116,6 +147,7 @@ for (const cookies of ['', 'analytics=unrelated']) {
   assert.match(guest.body, /Email me a sign-in link/)
   assert.doesNotMatch(guest.body, /Switchlog password|re_test|login@switchlog.example/)
   assert.match(guest.body, /href="\/favicon.svg"/)
+  assert.match(guest.body, /href="\/manifest.webmanifest"/)
   assert.doesNotMatch(guest.body, /Play overview|Waiting for playtimes|Awaiting first sync|Try again/)
   assert.equal(JSON.parse((await call('/api/library', cookies)).body).state, 'guest')
 }

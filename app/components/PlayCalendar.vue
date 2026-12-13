@@ -397,8 +397,16 @@ h3 {
   }
 }
 @media (max-width: 540px) {
+  .calendar-nav button {
+    width: 42px;
+    height: 42px;
+  }
+  .calendar-nav label {
+    font-size: 17px;
+    min-height: 44px;
+  }
   .dates {
-    gap: 5px;
+    gap: 4px;
   }
   .dates button {
     min-height: 51px;
@@ -406,8 +414,8 @@ h3 {
     font-size: 13px;
   }
   .dates b {
-    font-size: 10px;
-    letter-spacing: -0.04em;
+    font-size: clamp(10px, 2.65vw, 12px);
+    letter-spacing: -0.045em;
   }
   .month-total {
     margin-bottom: 12px;
@@ -419,6 +427,21 @@ h3 {
   }
   .key {
     margin-top: 10px;
+  }
+}
+@media (max-width: 365px) {
+  .calendar-nav label {
+    font-size: 16px;
+    gap: 4px;
+  }
+  .dates {
+    gap: 3px;
+  }
+  .day-game {
+    gap: 8px;
+  }
+  .day-game .cover {
+    width: 38px;
   }
 }
 </style>

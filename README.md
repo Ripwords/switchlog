@@ -2,6 +2,12 @@
 
 A private Nintendo Switch and Switch 2 play journal for anyone who registers. Nuxt 4 renders the dashboard. Better Auth handles passwordless sign-in, sessions and rate limiting. Resend delivers one-time sign-in links and account deletion codes. Each player can link one Nintendo Account, browse artwork, see first and last play dates, total minutes and days played, and view Nintendo's most recent 30 recorded play days available in the database.
 
+## Install Switchlog
+
+Open the HTTPS site and choose **Install Switchlog** in the footer when your browser offers installation. On iPhone, use Safari’s **Share → Add to Home Screen**. Activity groups the last 30 recorded play days by date. Tap a date to open it in the calendar.
+
+The production build uses [Vite PWA for Nuxt](https://vite-pwa-org.netlify.app/frameworks/nuxt). The service worker caches public assets and a static offline message. Sign-in, game history and sync require a connection. When an update is ready, choose **Update Switchlog** in the footer to reload.
+
 ## Local use
 
 Use Node 24 and Bun. Run `bun install --frozen-lockfile` and `bun run dev`. With no database configured, development shows a labeled sample library. Production never substitutes sample records.

@@ -37,6 +37,7 @@
     "@types/pg": "8.23.1",
     "typescript": "5.9.3",
     "vue-tsc": "3.3.11",
-    "@electric-sql/pglite": "0.3.2"
+    "@electric-sql/pglite": "0.3.2",
+    "@vite-pwa/nuxt": "1.1.1"
   }
 }

@@ -38,6 +38,10 @@ function showCalendar(date?: string) {
   calendarDay.value = date || changes.value[0]?.date
   calendarOpen.value = true
 }
+function openActivityDay(date: string) {
+  historyOpen.value = false
+  showCalendar(date)
+}
 function detail(game: Game) {
   selected.value = game
   detailOpen.value = true
@@ -126,16 +130,17 @@ onUnmounted(() => {
 
 <template>
   <UApp>
+    <VitePwaManifest />
     <header class="mast">
       <div class="wrap mast-inner">
         <a class="brand" href="/"><img src="/mark.svg" alt="" width="34" height="34" />Switchlog</a>
         <div v-if="!entry && !unavailable" class="sync">
           <span v-if="!message && data?.synced" class="dot" />
-          {{ lastSync }}
+          <span class="sync-label">{{ lastSync }}</span>
           <button
             v-if="data?.state !== 'demo'"
             aria-label="Check for updates"
-            title="Check for updates"
+            :title="lastSync"
             :disabled="status === 'pending'"
             @click="check"
           >
@@ -267,6 +272,12 @@ onUnmounted(() => {
         </div>
       </template>
       <footer>
+        <button v-if="$pwa?.needRefresh" class="control" @click="$pwa.updateServiceWorker()">
+          <UIcon name="i-lucide-refresh-cw" /> Update Switchlog
+        </button>
+        <button v-else-if="$pwa?.showInstallPrompt" class="control" @click="$pwa.install()">
+          <UIcon name="i-lucide-download" /> Install Switchlog
+        </button>
         <span>{{
           data?.state === 'demo' ? 'Local preview with sample data' : 'Nintendo Switch · Times in MYT'
         }}</span>
@@ -310,7 +321,7 @@ onUnmounted(() => {
     <UModal
       v-model:open="calendarOpen"
       title="Play calendar"
-      :ui="{ content: 'max-w-[960px] rounded-2xl', body: 'p-3 sm:p-6' }"
+      :ui="{ content: 'calendar-panel max-w-[960px] rounded-2xl', body: 'p-3 sm:p-6' }"
     >
       <template #body>
         <PlayCalendar
@@ -322,22 +333,6 @@ onUnmounted(() => {
         />
       </template>
     </UModal>
-    <USlideover
-      v-model:open="historyOpen"
-      title="Activity"
-      description="Your last 30 recorded play days, as reported by Nintendo."
-    >
-      <template #body>
-        <p v-if="!changes.length">Nintendo hasn’t reported any recent daily activity yet.</p>
-        <dl v-else>
-          <div v-for="(change, index) in changes" :key="index">
-            <dt>
-              {{ change.title }}<small>{{ date(change.date) }}</small>
-            </dt>
-            <dd>{{ duration(change.minutes) }}</dd>
-          </div>
-        </dl>
-      </template>
-    </USlideover>
+    <PlayActivity v-model:open="historyOpen" :activity="changes" :games="games" @day="openActivityDay" />
   </UApp>
 </template>
