@@ -85,6 +85,19 @@ export async function historyFor(db: Database, id: string): Promise<Activity[]> 
   return rows.flatMap((row) => row.activity as Activity[])
 }
 
+// The Store's own daily records always win, regardless of sync/import order.
+export async function addCalendarDays(db: Database, id: string, days: Record<string, Activity[]>) {
+  const { rows } = await db.query(
+    `INSERT INTO play_days(player,played,activity)
+     SELECT p.id, d.key::date, d.value FROM players p CROSS JOIN jsonb_each($2::jsonb) d
+     WHERE p.id=$1
+     ON CONFLICT (player,played) DO NOTHING
+     RETURNING played::text AS date`,
+    [id, JSON.stringify(days)]
+  )
+  return { added: rows.length, first: rows.map((row) => String(row.date)).sort()[0] ?? null }
+}
+
 export async function calendarFor(db: Database, id: string, month: string): Promise<CalendarPage> {
   const { rows } = await db.query(
     `SELECT (SELECT min(played) FROM play_days WHERE player=$1)::text AS first,

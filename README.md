@@ -44,9 +44,20 @@ Nintendo can change this interface or revoke a session. Live authorization needs
 
 Select Calendar beside Play overview or open a day from the daily chart. Each month shows recorded hours, active dates and distinct games. Selecting a date opens that day's games in descending playtime order. The Activity list still covers the latest 30 play days.
 
-Nintendo's [Parental Controls calendar](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/) uses linked consoles. Switchlog reads the signed-in player's [Nintendo Store activity](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/), which already includes recent daily totals per title. Each sync saves these records under the dates Nintendo supplied. Switchlog has no access to other console users or family members through this feature.
+Nintendo's [Parental Controls calendar](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/) uses linked consoles. Switchlog reads the signed-in player's [Nintendo Store activity](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/), which already includes recent daily totals per title. Each sync saves these records under the dates Nintendo supplied. The regular sync uses the linked player's Store account. Parental Controls reports require a separate sign-in to the local helper.
 
 The authenticated `/api/calendar?month=YYYY-MM` route queries only that player's stored month in Neon. Browsing the calendar never triggers a Nintendo sync. Older saved dates remain accessible as new ones arrive. A blank day means there is no daily record. Lifetime totals cannot reconstruct missing dates. Disconnecting Nintendo removes the entire calendar.
+
+### Import older days from Parental Controls
+
+This optional import requires a console already paired with [Nintendo Switch Parental Controls](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/). Only use a console and profile you are authorized to access. The regular Store sync continues to run on its schedule.
+
+1. Open **Calendar → Import older play days** and download the helper. The same file is in `public/switchlog_history.py`. Review it before running. It uses [pynintendoparental 2.7.1](https://pypi.org/project/pynintendoparental/2.7.1/), an unofficial client.
+2. In the download folder run `uv run switchlog_history.py` with [uv](https://docs.astral.sh/uv/). Open the printed Nintendo sign-in URL in your own browser. Paste the private return link only into the hidden terminal prompt. The helper uses an in-memory session. Keep the terminal output private.
+3. Select your paired console and your own profile. The helper reads the advertised monthly reports and recent daily reports. Reports can contain other household members' data. Processing stays local and only the selected profile's dates, game IDs, titles and minutes go into `switchlog-history.json`. The file is private play history. Remove it after import.
+4. In the calendar choose that file, check the date range and select **Add missing days**. The importer accepts up to 1 MiB and 10,000 game rows. It adds only dates that have no stored record. For overlapping reports from multiple consoles, the first saved date wins. A subsequent Store sync for the same date replaces the import. **Remove imported days** deletes only records still marked as imported.
+
+The [monthly example](https://raw.githubusercontent.com/pantherale0/pynintendoparental/main/tests/fixtures/device_monthly_summary.json) has per-player `summary.dailyStats[].games[applicationId].totalTime` and a ranking with game metadata. The [daily example](https://raw.githubusercontent.com/pantherale0/pynintendoparental/main/tests/fixtures/device_daily_summaries.json) has `players[].playedGames[].playingTime`. The helper reads those game minutes and skips days still being calculated in the daily report. It ignores household totals, menu time, and older formats that use different units. Missing reports cannot be reconstructed from lifetime totals. Availability depends on the console and the months Nintendo still provides.
 
 ## Sync and hosting
 

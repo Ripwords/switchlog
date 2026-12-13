@@ -48,10 +48,10 @@ process.argv.pop()
 const appFile = new URL(root + 'chunks/nitro/nitro.mjs', import.meta.url)
 const key = readFileSync(appFile, 'utf8').match(/useNitroApp as (\w+)/)[1]
 const app = (await import(appFile))[key]()
-const call = async (url, cookie = '', body, extra = {}) => {
+const call = async (url, cookie = '', body, extra = {}, method = body ? 'POST' : 'GET') => {
   const response = await app.localCall({
     url,
-    method: body ? 'POST' : 'GET',
+    method,
     headers: {
       host: 'switchlog.example',
       'x-forwarded-proto': 'https',
@@ -188,6 +188,26 @@ assert.deepEqual(january.activity, [
   { gameId: 'Switch/1', date: '2026-01-01', title: 'Confidential library', minutes: 30 }
 ])
 assert.deepEqual(JSON.parse((await call('/api/calendar?month=2025-12', cookie)).body).activity, [])
+const archivePath = '/api/calendar/import'
+const record = {
+  date: '2025-12-01',
+  title: 'Collected title',
+  applicationId: '0100000000000001',
+  minutes: 25
+}
+const archive = { format: 'switchlog-calendar-v1', records: [record, { ...record, date: '2026-01-01' }] }
+assert.equal((await call(archivePath, '', archive)).status, 401)
+assert.equal((await call(archivePath, cookie, { summary: { players: [] } })).status, 400)
+assert.equal((await call(archivePath, cookie, archive, { 'sec-fetch-site': 'cross-site' })).status, 403)
+const imported = await call(archivePath, cookie, archive)
+assert.equal(imported.status, 200)
+assert.deepEqual(JSON.parse(imported.body), { added: 1, first: '2025-12-01' })
+assert.equal(JSON.parse((await call(archivePath, cookie, archive)).body).added, 0)
+assert.deepEqual(
+  JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body).activity,
+  january.activity
+)
+assert.deepEqual(JSON.parse((await call('/api/calendar?month=2025-12', cookie)).body).activity, [record])
 const other = await signUp('Bob')
 assert.doesNotMatch(
   (await call('/api/library?player=Alice', other)).body,
@@ -198,6 +218,11 @@ assert.deepEqual(JSON.parse((await call('/api/calendar?month=2026-01&player=Alic
   first: null,
   activity: []
 })
+assert.equal((await call(archivePath, other, undefined, { 'x-switchlog': '1' }, 'DELETE')).status, 200)
+assert.match((await call('/api/history', cookie)).body, /Collected title/)
+assert.equal((await call(archivePath, cookie, undefined, { 'x-switchlog': '1' }, 'DELETE')).status, 200)
+assert.doesNotMatch((await call('/api/history', cookie)).body, /Collected title/)
+assert.deepEqual(JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body), january)
 assert.equal((await call('/api/cron', '', undefined, { authorization: 'Bearer testing' })).status, 200)
 assert.equal((await call('/api/nintendo/disconnect', cookie, {})).status, 200)
 assert.equal((await call('/api/history', cookie)).body, '[]')

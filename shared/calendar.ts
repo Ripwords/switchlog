@@ -21,8 +21,11 @@ export function calendarMonth(month: string, activity: Activity[], games: Game[]
   const end = new Date(monthOffset(month, 1) + '-01T00:00:00Z')
   end.setUTCDate(0)
   const byId = new Map(games.map((game) => [game.id, game]))
+  const byApplication = new Map<string, Game | null>()
   const byTitle = new Map<string, Game | null>()
   for (const game of games) {
+    const app = game.id.split('/')[1]?.toUpperCase()
+    if (app) byApplication.set(app, byApplication.has(app) ? null : game)
     byTitle.set(game.title, byTitle.has(game.title) ? null : game)
   }
   const titles = new Set<string>()
@@ -36,8 +39,10 @@ export function calendarMonth(month: string, activity: Activity[], games: Game[]
     for (const item of activity) {
       if (item.date !== date || item.minutes <= 0) continue
       // Older snapshots have titles only. Avoid guessing when editions share a name.
-      const game = item.gameId ? byId.get(item.gameId) : byTitle.get(item.title)
-      const key = item.gameId ?? game?.id ?? item.title
+      const game = item.gameId
+        ? byId.get(item.gameId)
+        : (item.applicationId && byApplication.get(item.applicationId)) || byTitle.get(item.title)
+      const key = item.gameId ?? game?.id ?? item.applicationId ?? item.title
       titles.add(key)
       minutes += item.minutes
       const entry = entries.get(key)
@@ -54,6 +59,7 @@ export function calendarMonth(month: string, activity: Activity[], games: Game[]
     return {
       date,
       number: i + 1,
+      imported: activity.some((item) => item.date === date && !!item.applicationId),
       minutes,
       entries: [...entries.values()].sort((a, b) => b.minutes - a.minutes)
     }

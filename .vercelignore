@@ -6,3 +6,6 @@ scripts/account.ts
 scripts/publish.ts
 README.md
 preview.html
+
+switchlog-history*.json
+__pycache__

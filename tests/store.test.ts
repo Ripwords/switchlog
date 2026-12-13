@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import {
+  addCalendarDays,
   calendarFor,
   initialize,
   sync,
@@ -136,4 +137,20 @@ test('monthly calendar includes archived days beyond the latest 30, scoped to th
   assert.equal(old.activity[0]?.date, '2025-12-31')
   assert.deepEqual(await calendarFor(db, '2', '2025-12'), { first: null, activity: [] })
   assert.deepEqual(await calendarFor(db, '1', '2025-09'), { first: '2025-12-01', activity: [] })
+})
+
+test('a new Store snapshot replaces an imported day without affecting older reports', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  const dates = ['2025-12-31', '2026-01-01']
+  const days = Object.fromEntries(
+    dates.map((date) => [date, [{ date, title: 'Lake', applicationId: '0100000000000001', minutes: 15 }]])
+  )
+  assert.equal((await addCalendarDays(db, '1', days)).added, 2)
+  await sync(db, '1', async () => sample('Lake', 35))
+  assert.deepEqual(
+    (await historyFor(db, '1')).map((a) => a.minutes),
+    [35, 15]
+  )
+  assert.equal((await addCalendarDays(db, '1', days)).added, 0)
 })

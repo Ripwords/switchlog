@@ -10,6 +10,8 @@ export interface Game {
 }
 
 export interface Activity {
+  // Only entries from a local Parental Controls report have this identifier.
+  applicationId?: string
   gameId?: string
   image?: string | null
   date: string

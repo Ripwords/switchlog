@@ -3,7 +3,8 @@ import { calendarMonth, monthOffset, type CalendarPage } from '../../shared/cale
 import { duration } from '../../shared/insights'
 import type { Game } from '../../shared/library'
 
-const props = defineProps<{ games: Game[]; initialDay?: string }>()
+const props = defineProps<{ games: Game[]; initialDay?: string; demo?: boolean }>()
+const emit = defineEmits<{ changed: [] }>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date())
 const newest = [today, props.initialDay || ''].sort().at(-1)!.slice(0, 7)
 const month = ref((props.initialDay || today).slice(0, 7))
@@ -56,6 +57,13 @@ watch(
   },
   { immediate: true }
 )
+
+function imported(date: string | null) {
+  const target = (date || props.initialDay || today).slice(0, 7)
+  if (target === month.value) retry.value++
+  else month.value = target
+  emit('changed')
+}
 
 function intensity(minutes: number) {
   return minutes >= 180 ? 4 : minutes >= 90 ? 3 : minutes >= 30 ? 2 : minutes > 0 ? 1 : 0
@@ -138,6 +146,7 @@ function intensity(minutes: number) {
       <template v-if="day">
         <h3>{{ dayLabel.format(new Date(day.date)) }}</h3>
         <div class="day-duration">{{ duration(day.minutes) }}</div>
+        <small v-if="day.imported">Imported from Parental Controls</small>
         <div v-for="entry in day.entries" :key="entry.key" class="day-game">
           <Cover :game="entry" />
           <div>
@@ -152,6 +161,7 @@ function intensity(minutes: number) {
       <p class="record-note">
         Only days reported by Nintendo and saved by Switchlog appear here. A blank day may have missing data.
       </p>
+      <HistoryImport v-if="!demo" @changed="imported" />
     </section>
   </div>
 </template>

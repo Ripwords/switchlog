@@ -283,7 +283,12 @@ onUnmounted(() => clearTimeout(timer))
       :ui="{ content: 'max-w-[960px] rounded-2xl', body: 'p-3 sm:p-6' }"
     >
       <template #body>
-        <PlayCalendar :initial-day="calendarDay" :games="games" />
+        <PlayCalendar
+          :initial-day="calendarDay"
+          :games="games"
+          :demo="data?.state === 'demo'"
+          @changed="refresh()"
+        />
       </template>
     </UModal>
     <USlideover
