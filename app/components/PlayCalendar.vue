@@ -65,7 +65,7 @@ watch(
   }
 )
 
-function imported(date: string | null) {
+function onHistoryChanged(date: string | null) {
   const target = (date || props.initialDay || today).slice(0, 7)
   if (target === month.value) retry.value++
   else month.value = target
@@ -169,8 +169,7 @@ function intensity(minutes: number) {
       <p class="record-note">
         Only days reported by Nintendo and saved by Switchlog appear here. A blank day may have missing data.
       </p>
-      <ExtendedHistory v-if="!demo" :connection="extended" :earliest="earliest" @changed="imported" />
-      <HistoryImport v-if="!demo" @changed="imported" />
+      <ExtendedHistory v-if="!demo" :connection="extended" :earliest="earliest" @changed="onHistoryChanged" />
     </section>
   </div>
 </template>
