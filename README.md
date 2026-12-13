@@ -1,96 +1,102 @@
-# Switchlog
+<p align="center">
+  <img src="./public/mark.svg" width="84" height="84" alt="Switchlog logo">
+</p>
 
-A private Nintendo Switch and Switch 2 play journal for anyone who registers. Nuxt 4 renders the dashboard. Better Auth handles passwordless sign-in, sessions and rate limiting. Resend delivers one-time sign-in links and account deletion codes. Each player can link one Nintendo Account, browse artwork, see first and last play dates, total minutes and days played, and view Nintendo's most recent 30 recorded play days available in the database.
+<h1 align="center">Switchlog</h1>
 
-Switchlog follows your device theme by default. The sun or moon in the header switches between light and dark. To follow your device again, choose **Account settings → Appearance → Use device setting**. Your choice stays in this browser.
+<p align="center">
+  A self-hosted play journal for Nintendo Switch and Nintendo Switch 2.<br>
+  See where your hours went, from your most-played game to a single day on the calendar.
+</p>
 
-## Install Switchlog
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#connect-your-account">Connect your account</a> ·
+  <a href="./docs/hosting.md">Hosting guide</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#disclaimer">Disclaimer</a>
+</p>
 
-Open the HTTPS site and choose **Install Switchlog** in the footer when your browser offers installation. On iPhone, use Safari’s **Share → Add to Home Screen**. Activity groups the last 30 recorded play days by date. Tap a date to open it in the calendar.
+> **Unofficial project.** Switchlog is an independent, non-commercial project for personal use. It is not affiliated with, sponsored by, or endorsed by Nintendo.
 
-The production build uses [Vite PWA for Nuxt](https://vite-pwa-org.netlify.app/frameworks/nuxt). The service worker caches public assets and a static offline message. Sign-in, game history and sync require a connection. When an update is ready, choose **Update Switchlog** in the footer to reload.
+## Explore your play history
 
-## Local use
-
-Use Node 24 and Bun. Run `bun install --frozen-lockfile` and `bun run dev`. With no database configured, development shows a labeled sample library. Production never substitutes sample records.
-
-For live data, use a dedicated Neon database. This workspace has a private local `.env` with generated secrets. On a fresh clone, copy `.env.example` to `.env`, generate three independent secrets with `openssl rand -hex 32` and set the following.
-
-| Variable | Purpose |
+| View | What you can do |
 | --- | --- |
-| DATABASE_URL | Neon pooled connection string with a `-pooler` hostname |
-| BETTER_AUTH_SECRET | Better Auth session secret |
-| SWITCHLOG_KEY | Stable 64-character hex key for AES-256-GCM encryption. Losing it requires players to reconnect. |
-| CRON_SECRET | Random secret sent by Vercel as a bearer token |
-| BETTER_AUTH_URL | Local origin or canonical HTTPS origin. Production uses VERCEL_PROJECT_PRODUCTION_URL by default. |
-| RESEND_API_KEY | Server-only Resend API key with permission to send email from the verified domain. |
-| RESEND_FROM_EMAIL | A bare sender address such as `login@yourdomain.com`. Switchlog adds the display name. |
-| SYNC_WINDOW_MINUTES | Defaults to 360. Accepts integers from 5 to 1440. |
+| **Overview** | Compare your top three games, total playtime and average time per game. |
+| **Library** | Search by title, switch between covers and a list, or open a game to see first and last play dates and its share of your total hours. |
+| **Insights** | Compare 7 or 30 days of play, see when you started each game, and filter your library by hours or console generation. |
+| **Activity** | Browse your last 30 recorded play days with cover art and daily totals. Tap a date to jump to the calendar. |
+| **Calendar** | Explore a monthly heatmap and select a day for a per-game breakdown. |
 
-Run `bun run db:migrate` and restart `bun run dev`. Migrations create Better Auth's tables followed by the application tables. Vercel runs these migrations during production builds. Preview deployments skip migrations. Use a separate database branch and secrets for nonproduction work.
+The daily chart covers consecutive calendar days ending on your latest recorded play date. Activity skips gaps, so its 30 play days can span several months.
 
-Signed-out visits skip session and library queries when the browser has no Better Auth session cookie. A standard direct Neon endpoint is converted to its pooled hostname automatically. For a session or library error, check the Vercel function logs for `Switchlog request failed` and the stage and error code. No credentials are included in this diagnostic.
+## Quick start
 
-## Email sign-in
+Use **Node.js 24** and **Bun 1.4.4**. From the repository root, run the following commands.
 
-[Verify a sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction). Configure both Resend variables in Vercel Production. Keep link tracking disabled for authentication emails. Set BETTER_AUTH_URL to the canonical HTTPS origin when using a custom domain. Do not copy the localhost value into production.
+```sh
+bun install --frozen-lockfile
+bun run dev
+```
 
-New and returning players use the same email form. [Better Auth magic links](https://www.better-auth.com/docs/plugins/magic-link) expire after ten minutes and are consumed once. The verification table stores a digest of the sign-in token. First use creates a verified account. Returning players keep their account ID and Nintendo data. Password sign-in and registration routes are disabled. Account deletion requires entering a separate confirmation code emailed to the signed-in user. Never log email links, verification codes or API keys.
+Open [localhost:3000](http://localhost:3000). With `DATABASE_URL` unset, development starts with a sample library. You can try the dashboard without a Nintendo account, a database or email credentials. Production never displays sample data.
 
-## Nintendo connection
+To use your own history, follow the [hosting guide](./docs/hosting.md) to configure Neon, Resend and the server secrets. Then run the migration and restart the development server.
 
-1. Register for Switchlog and accept the connection disclosure. Choose **Start connection** and open Nintendo's sign-in page.
-2. Sign in on Nintendo's site. Copy the link on **Select this person** back into the one-time return field in the same browser within ten minutes. Only use a deployment you trust. Keep the link private.
-3. The server checks the return scheme, state, logged-in user and PKCE verifier. It requests the account identity from Nintendo, stores a digest of the Nintendo ID to prevent duplicate connections and stores the encrypted Nintendo session. Switchlog never needs the Nintendo password.
-4. Use **Account settings** to disconnect and erase the saved connection, library and activity. Deleting the Switchlog account also cascades to these records. Signing out leaves scheduled updates enabled.
+```sh
+bun run db:migrate
+bun run dev
+```
 
-This is an unofficial integration with the [Nintendo Store Play Activity interface](https://github.com/robtme/nintendo-go). The connection uses the My Nintendo app's account flow and can request access to additional profile information such as email, linked IDs and Mii data. Switchlog persists the identity digest, encrypted credential, Nintendo nickname, profile image URL and activity data. The header uses the available Nintendo Account image or Mii, which can differ from the console user icon. If the image is unavailable, it displays an initial. Disconnecting removes those fields along with the library. An operator with both the database and encryption key can use the Nintendo session. Never log request bodies or cookies. Review Nintendo's terms and obtain appropriate authorization before operating this for other people. A supported partner login would be preferable for public distribution.
+> **Personal deployments** — Anyone who can reach the sign-in form and receive a magic link can create an account by default. Restrict access to the deployed site if you want it to yourself. Repository visibility only controls access to the source code.
 
-Nintendo can change this interface or revoke a session. Live authorization needs verification on a real account. [Nintendo explains](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/) that activity can take a day to appear. The initial history and recent daily breakdown depend on what Nintendo returns. Empty or malformed responses keep the previous snapshot and set a retry delay. A revoked session prompts the player to reconnect.
+## Connect your account
 
-## Play calendar
+1. Enter your email and open the one-time sign-in link within ten minutes. Your first sign-in creates your Switchlog account.
+2. Review the access notice and choose **Start connection**. Sign in on Nintendo’s site. Nintendo may identify the requesting app as **My Nintendo**.
+3. Copy the link behind **Select this person** and paste it into the one-time return field in the same browser. Choose **Link and sync games**. Keep that link private.
 
-Select Calendar beside Play overview or open a day from the daily chart. Each month shows recorded hours, active dates and distinct games. Selecting a date opens that day's games in descending playtime order. The Activity list still covers the latest 30 play days.
+Switchlog reads play activity directly from Nintendo. The standard connection works without Parental Controls. A visit checks for new data when your last successful sync is at least six hours old by default. Vercel Cron also checks once a day.
 
-Nintendo's [Parental Controls calendar](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/) uses linked consoles. Switchlog reads the signed-in player's [Nintendo Store activity](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/), which already includes recent daily totals per title. Each sync saves these records under the dates Nintendo supplied. The regular sync uses the linked player's Store account. Parental Controls reports require a separate Nintendo sign-in.
+### Optional Extended History
 
-The authenticated `/api/calendar?month=YYYY-MM` route queries only that player's stored month in Neon. Browsing the calendar never triggers a Nintendo sync. Older saved dates remain accessible as new ones arrive. A blank day means there is no daily record. Lifetime totals cannot reconstruct missing dates. Disconnecting Nintendo removes the entire calendar.
+Open **Calendar → Extended History** to look for older days. Your console must be [paired with Nintendo Switch Parental Controls](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/). You can leave the playtime limit set to **No Limit**.
 
-### Extended History on the web
+Use the separate Nintendo sign-in, choose the console, then select your own player profile. Switchlog checks available monthly reports in batches. Use **Check month** to request a specific month, including one earlier than the listed reports.
 
-After linking Nintendo Store, open **Calendar → Extended History**. You need a console paired with Nintendo Switch Parental Controls and authorization to view that console's reports. You can leave the playtime limit set to **No Limit**. Review the access notice, sign in on Nintendo's site and copy the one-time return link to the same browser. Choose the console and your own player profile. No Python installation, separate backend service or additional environment variable is required.
+A blank day means Switchlog has no record for that date. Nintendo may no longer have the report, and lifetime totals cannot tell you which days you played. [How sync and missing days work](./docs/hosting.md#sync-and-history)
 
-This is an unofficial integration. The requested console permission can grant broader access than play reports. The backend only reads owned consoles and play summaries. It never changes settings. Household profiles may be visible during setup. Only the selected profile's game times are saved. The setup expires after ten minutes per step. A single-use browser cookie protects each step. The server encrypts the Nintendo session and selected IDs in Neon using SWITCHLOG_KEY. Keep the key private and never log callbacks, cookies or Nintendo payloads.
+## Install and personalise
 
-The Vercel migration creates history_setup and extended_history, plus a reference on play_days. Browser visits and Vercel Cron resume the backfill in batches of three advertised months, then check for new reports on the normal rolling schedule. Store reports take precedence. Disconnecting Extended History removes its session and synced dates, keeping Store dates and separate manual imports. A revoked session requires reconnecting.
+On the HTTPS site, choose **Install Switchlog** in the footer when your browser offers it. On iPhone, open the site in Safari and choose **Share → Add to Home Screen**. Sign-in, sync and your library require an internet connection.
 
-**Check month** makes one direct report request for the selected month, including dates before the advertised list. You can check up to six months in quick succession. One check becomes available every ten seconds. A countdown shows when you can try again if you reach the limit. Nintendo may return no report. The application never estimates missing game minutes. A paired console, profile availability and Nintendo's retained data determine coverage. The implementation uses the [public client's report definitions](https://github.com/pantherale0/pynintendoparental/blob/main/pynintendoparental/const.py) and published examples below. Confirm the authorization scopes and report access with a real account before relying on the integration.
+Switchlog follows your device theme by default. Use the sun or moon in the header to switch themes. To follow your device again, choose **Account settings → Appearance → Use device setting**.
 
-### Previously imported history
+## Privacy
 
-Existing manual imports remain visible in the calendar. Extended History skips dates that already have records. A later Store sync can replace an imported date. The local export script and authenticated import API remain available for compatibility outside the dashboard.
+- **Sign-in** uses Better Auth and Resend. Nintendo handles your Nintendo password. Only paste the return link into a deployment you trust.
+- **Automatic sync** requires a reusable Nintendo session. Switchlog encrypts it in Neon. An operator with both the database and the encryption key can use that session.
+- **Extended History** can reveal household profiles during setup. Choose only a profile whose reports you’re authorised to access. Switchlog saves playtime for the selected player.
+- **Signing out** leaves scheduled sync enabled. Disconnect Extended History to remove its connection and the dates it supplied. Disconnect Nintendo to erase the linked library and calendar. Account deletion also removes your Switchlog account.
 
-The [monthly example](https://raw.githubusercontent.com/pantherale0/pynintendoparental/main/tests/fixtures/device_monthly_summary.json) has per-player `summary.dailyStats[].games[applicationId].totalTime` and a ranking with game metadata. The [daily example](https://raw.githubusercontent.com/pantherale0/pynintendoparental/main/tests/fixtures/device_daily_summaries.json) has `players[].playedGames[].playingTime`. Switchlog reads those game minutes and skips days still being calculated in the daily report. It ignores household totals, menu time, and older formats that use different units. Missing reports cannot be reconstructed from lifetime totals. Availability depends on the console and the months Nintendo still provides.
+See the [data and access notes](./docs/hosting.md#data-and-access) for stored fields, permissions and deletion behaviour.
 
-## Sync and hosting
+## Development
 
-The daily chart shows the 7 or 30 calendar days ending on Nintendo’s latest recorded play date. Gaps mean no activity was reported. Select a bar to see the daily breakdown. The yearly view groups titles by the first play date in Malaysia time and omits unknown dates. The ring chart counts games by completed hours or by platform. Its segments filter the library.
+Switchlog uses Nuxt 4, Nuxt UI, Better Auth, Resend, Neon Postgres and Vercel Cron. The installable app uses [Vite PWA for Nuxt](https://vite-pwa-org.netlify.app/frameworks/nuxt).
 
-The production migration adds a nullable profile column to existing player rows. A linked player without a stored profile gets a one-time refresh on their next eligible visit. Subsequent playtime syncs refresh the nickname and avatar using the same access token. A profile service failure retains the cached profile.
+```sh
+bun run typecheck
+bun run test
+python3 -m unittest discover -s tests
+bun run test:production
+```
 
-Each authenticated visit looks up only the session owner's data. A conditional SQL update grants one refresh lease per player. No database connection remains checked out while waiting on Nintendo. A successful update saves the game list and daily records atomically. Repeated days are updated in place. A transient failure retains the previous data and delays retry for 15 minutes.
+The production suite builds the Vercel output and exercises the HTTP handlers with a temporary database and simulated Nintendo and Resend responses. See [deployment and CI](./docs/hosting.md#deployment-and-ci) for migration behaviour.
 
-[Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs) calls `/api/cron` at 22:00 UTC daily, around 06:00 Malaysia time. It processes due accounts four at a time, stopping new batches after 225 seconds in a 300-second function. Monitor failures or remaining work as registrations grow. Visits independently check the same rolling window.
+## Disclaimer
 
-The project targets Singapore. Choose a nearby Neon region. Following [Neon pooling guidance](https://neon.com/docs/connect/connection-pooling) and [Vercel's Fluid Compute guidance](https://vercel.com/kb/guide/connection-pooling-with-functions), one shared node-postgres pool per instance uses up to four connections, a five-second idle timeout and attachDatabasePool. Private responses use no-store. Neon is already the durable cache, so there is no Upstash dependency.
+Switchlog uses unofficial interfaces. Nintendo may change them, restrict access or revoke sessions at any time. Review the terms applicable to your Nintendo account and region before connecting. Only use accounts and reports you have permission to access.
 
-## CI and deployment
-
-GitHub Actions runs type checking, unit tests and the production handler suite on pull requests and pushes to main. It uses a temporary PostgreSQL engine and simulated Resend and Nintendo calls. No live credentials are needed in GitHub.
-
-Vercel runs `bun run build:vercel` from `vercel.json`. After Nuxt builds successfully, the production job checks configuration, applies [Better Auth migrations](https://www.better-auth.com/docs/concepts/database) and initializes Switchlog tables. Missing production secrets or a database migration error fail the build. The production database role needs schema permissions. Preview and local builds skip this step. GitHub checks run independently of Vercel. No separate production migration command is needed.
-
-- `bun run test` runs the authentication, isolation, Nintendo fixture, lease and deployment guard tests against local PGlite where applicable.
-- `bun run typecheck` checks Nuxt types. `bun run test:production` builds the Vercel bundle and tests its actual HTTP handlers in process with two accounts, a temporary PostgreSQL engine and simulated Nintendo responses.
-- `bun run check:accounts` verifies the live GitHub and Vercel identities and an owned Ripwords team. The script stops if it cannot verify the requested account.
-- `bun run deploy:first` is for the first publication from a clean unlinked Git repository. It verifies accounts, creates and links the scoped Switchlog project, sets production secrets, creates a private GitHub repository, connects Git and deploys. It does not provision Neon. For an existing deployment use the linked Git workflow. Keep secrets outside Git.
+Nintendo and Nintendo Switch are trademarks of Nintendo. Game titles, artwork, logos and other third-party materials belong to their respective owners. This repository grants no rights to those materials.

@@ -289,6 +289,10 @@ onUnmounted(() => {
         }}</span>
         <span v-if="data?.updated">Nintendo updated {{ date(data.updated) }}</span>
         <span v-else>Switchlog</span>
+        <p class="disclaimer">
+          Switchlog is an unofficial, non-commercial project. It is not affiliated with, sponsored by, or
+          endorsed by Nintendo.
+        </p>
       </footer>
     </main>
     <USlideover

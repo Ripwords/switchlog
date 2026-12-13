@@ -590,6 +590,12 @@ footer {
 footer a {
   gap: 4px;
 }
+.disclaimer {
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
 @media (max-width: 1050px) {
   .summary {
     grid-template-columns: 1.4fr 1fr;
