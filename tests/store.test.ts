@@ -100,3 +100,17 @@ test('players have separate libraries, credentials, refresh windows and history'
   assert.deepEqual(await historyFor(db, '1'), [])
   assert.equal((await historyFor(db, '2')).length, 1)
 })
+
+test('existing accounts refresh their profile once and retain it on partial updates', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  await db.exec('UPDATE players SET synced=now()')
+  const profile = { name: 'Nintendo nickname', avatar: 'https://cdn.nintendo.net/icon' }
+  const result = await sync(db, '1', async () => ({ ...sample('Lake'), profile }))
+  assert.equal(result.avatar, profile.avatar)
+  assert.equal(result.name, profile.name)
+  await db.exec('UPDATE players SET synced=null')
+  const next = await sync(db, '1', async () => sample('Lake', 51))
+  assert.equal(next.games[0]?.minutes, 51)
+  assert.equal(next.avatar, profile.avatar)
+})

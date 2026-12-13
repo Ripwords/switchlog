@@ -1,5 +1,5 @@
 import { viewer } from '../utils/access'
-import { database, sync, windowMinutes } from '../utils/store'
+import { database, sync, windowMinutes, historyFor } from '../utils/store'
 import { configured } from '../utils/vault'
 import type { Library } from '../../shared/library'
 
@@ -12,7 +12,10 @@ export default defineEventHandler(async (event): Promise<Library> => {
     const user = await viewer(event)
     if (!user) return { ...empty, state: 'guest' }
     stage = 'library'
-    return { ...(await sync(database(), user.id)), name: user.name.trim() || 'Player' }
+    const db = database()
+    const library = await sync(db, user.id)
+    const activity = library.games.length ? await historyFor(db, user.id) : []
+    return { ...library, activity, name: library.name || user.name.trim() || 'Player' }
   } catch (error) {
     const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
     console.error('Switchlog request failed', {

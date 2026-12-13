@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { authClient } from '../utils/client'
-defineProps<{ name: string; linked: boolean }>()
+defineProps<{ name: string; linked: boolean; avatar?: string | null }>()
+const failedImage = ref('')
 const open = ref(false)
 const removing = ref(false)
 const codeSent = ref(false)
@@ -48,7 +49,16 @@ function settings() {
 
 <template>
   <button class="profile" aria-label="Account settings" @click="settings">
-    <span class="avatar" aria-hidden="true" /><span>{{ name }}</span
+    <span class="avatar" aria-hidden="true">
+      <img
+        v-if="avatar && failedImage !== avatar"
+        :src="avatar"
+        alt=""
+        referrerpolicy="no-referrer"
+        @error="failedImage = avatar"
+      />
+      <template v-else>{{ Array.from(name)[0]?.toUpperCase() }}</template> </span
+    ><span>{{ name }}</span
     ><UIcon name="i-lucide-chevron-down" />
   </button>
   <USlideover v-model:open="open" title="Account settings" :description="name">

@@ -56,7 +56,7 @@ test('direct calls use the account token on the Nintendo API only', async () => 
   }
   const history = await pull('dummy', fake)
   assert.equal(history.games.length, 2)
-  assert.deepEqual(await account('dummy', fake), { id: '123', name: 'test' })
+  assert.deepEqual(await account('dummy', fake), { id: '123', profile: { name: 'test', avatar: null } })
   assert.ok(calls.every((u) => new URL(u).hostname.endsWith('.nintendo.com')))
   await assert.rejects(
     pull('dummy', async () => new Response(null, { status: 401 })),
@@ -79,4 +79,23 @@ test('cron fails closed', () => {
   assert.equal(authorized('Bearer undefined', ''), false)
   assert.equal(authorized('Bearer bad', 'abc'), false)
   assert.equal(authorized('Bearer abc', 'abc'), true)
+})
+
+test('uses only Nintendo profile artwork and keeps play history available when the profile is down', async () => {
+  const avatar = 'https://cdn-image-example.baas.nintendo.com/1/icon'
+  let profile = Response.json({ id: 'abc', nickname: '  Nina ', imageUri: avatar })
+  const fake: typeof fetch = async (url) => {
+    if (String(url).endsWith('/api/token')) return Response.json({ access_token: 'short-lived' })
+    if (String(url).endsWith('/users/me')) return profile
+    return Response.json(payload)
+  }
+  assert.deepEqual((await account('dummy', fake)).profile, { name: 'Nina', avatar })
+  profile = Response.json({
+    id: 'abc',
+    imageUrl: 'https://nintendo.com.example.org/a',
+    mii: { imageOrigin: 'bad.invalid', id: '1', etag: '1' }
+  })
+  assert.equal((await account('dummy', fake)).profile.avatar, null)
+  profile = new Response(null, { status: 503 })
+  assert.equal((await pull('dummy', fake)).games.length, 2)
 })

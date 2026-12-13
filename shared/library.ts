@@ -14,7 +14,14 @@ export interface Activity {
   title: string
   minutes: number
 }
+export interface PlayerProfile {
+  name: string | null
+  avatar: string | null
+}
+
 export interface Library {
+  avatar?: string | null
+  activity?: Activity[]
   name?: string
   games: Game[]
   synced: string | null

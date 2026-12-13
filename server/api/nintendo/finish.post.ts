@@ -17,7 +17,7 @@ export default defineEventHandler(async (event) => {
     if (!(login.expires > Date.now())) throw Error()
     const credential = await exchange(body.callback.trim(), login)
     const player = await account(credential)
-    await linkPlayer(database(), id, player.id, credential)
+    await linkPlayer(database(), id, player.id, credential, player.profile)
     return { ok: true }
   } catch {
     throw createError({

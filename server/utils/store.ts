@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { attachDatabasePool } from '@vercel/functions'
-import type { Activity, Game, Library } from '../../shared/library.ts'
+import type { Activity, Game, Library, PlayerProfile } from '../../shared/library.ts'
 import { pull, SignInRequired } from './nintendo.ts'
 import { digest, seal, unseal } from './vault.ts'
 
@@ -52,19 +52,26 @@ export async function initialize(db: Database) {
     lease uuid, lease_until timestamptz, retry_after timestamptz,
     reconnect boolean NOT NULL DEFAULT false
   )`)
+  await db.query('ALTER TABLE players ADD COLUMN IF NOT EXISTS profile jsonb')
   await db.query(`CREATE TABLE IF NOT EXISTS play_days (
     player text NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     played date NOT NULL, activity jsonb NOT NULL, PRIMARY KEY (player, played)
   )`)
 }
 
-export async function linkPlayer(db: Database, id: string, nintendoId: string, credential: string) {
+export async function linkPlayer(
+  db: Database,
+  id: string,
+  nintendoId: string,
+  credential: string,
+  profile?: PlayerProfile
+) {
   const { rows } = await db.query(
-    `INSERT INTO players(id,nintendo,credential) VALUES ($1,$2,$3)
-    ON CONFLICT (id) DO UPDATE SET credential=excluded.credential,
+    `INSERT INTO players(id,nintendo,credential,profile) VALUES ($1,$2,$3,$4)
+    ON CONFLICT (id) DO UPDATE SET credential=excluded.credential, profile=excluded.profile,
       reconnect=false, retry_after=NULL, lease=NULL, lease_until=NULL
     WHERE players.nintendo=excluded.nintendo RETURNING id`,
-    [id, digest('nintendo:' + nintendoId), seal(credential, id)]
+    [id, digest('nintendo:' + nintendoId), seal(credential, id), profile ? JSON.stringify(profile) : null]
   )
   if (!rows.length) throw Error('Disconnect the previous Nintendo account first')
 }
@@ -81,9 +88,9 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
   const minutes = windowMinutes()
   async function current() {
     const { rows } = await db.query(
-      `SELECT games, synced, updated, reconnect,
+      `SELECT games, synced, updated, reconnect, profile,
       COALESCE(lease_until > now(), false) AS busy, retry_after IS NOT NULL AS failed,
-      (synced IS NULL OR synced <= now() - $2 * interval '1 minute')
+      (profile IS NULL OR synced IS NULL OR synced <= now() - $2 * interval '1 minute')
         AND (retry_after IS NULL OR retry_after <= now()) AS due
       FROM players WHERE id=$1`,
       [id, minutes]
@@ -100,7 +107,10 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
           windowMinutes: minutes
         } as Library
       }
+    const profile = row.profile as PlayerProfile | null
     const library: Library = {
+      name: profile?.name || undefined,
+      avatar: profile?.avatar ?? null,
       games: row.games as Game[],
       synced: row.synced ? new Date(String(row.synced)).toISOString() : null,
       updated: row.updated ? new Date(String(row.updated)).toISOString() : null,
@@ -115,7 +125,7 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
   const lease = randomUUID()
   const { rows } = await db.query(
     `UPDATE players SET lease=$3, lease_until=now()+interval '60 seconds'
-    WHERE id=$1 AND NOT reconnect AND (synced IS NULL OR synced <= now() - $2 * interval '1 minute')
+    WHERE id=$1 AND NOT reconnect AND (profile IS NULL OR synced IS NULL OR synced <= now() - $2 * interval '1 minute')
       AND (lease_until IS NULL OR lease_until <= now())
       AND (retry_after IS NULL OR retry_after <= now())
     RETURNING credential`,
@@ -124,18 +134,28 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
   if (!rows.length) return (await current()).library
 
   try {
-    const { games, daily, updated } = await fetchGames(unseal(String(rows[0]!.credential), id))
+    const result = await fetchGames(unseal(String(rows[0]!.credential), id))
+    const { games, daily, updated } = result
+    const profile = 'profile' in result ? result.profile : null
     // Persist Nintendo's own day buckets atomically with the snapshot. A replaced
     // lease (including a reconnect) cannot commit any part of the old response.
     await db.query(
       `WITH saved AS (
       UPDATE players SET games=$3::jsonb, updated=$4, synced=now(),
+        profile=COALESCE($6::jsonb, profile, '{}'::jsonb),
         lease=NULL, lease_until=NULL, retry_after=NULL
       WHERE id=$1 AND lease=$2 RETURNING id
     ) INSERT INTO play_days(player,played,activity)
       SELECT saved.id, d.key::date, d.value FROM saved CROSS JOIN jsonb_each($5::jsonb) d
       ON CONFLICT (player,played) DO UPDATE SET activity=excluded.activity`,
-      [id, lease, JSON.stringify(games), updated, JSON.stringify(daily)]
+      [
+        id,
+        lease,
+        JSON.stringify(games),
+        updated,
+        JSON.stringify(daily),
+        profile ? JSON.stringify(profile) : null
+      ]
     )
   } catch (err) {
     await db.query(

@@ -128,7 +128,8 @@ function changeEmail() {
         </p>
         <label class="consent"
           ><input v-model="consent" type="checkbox" required />I agree to store my Nintendo session encrypted
-          on this server for automatic updates. I can disconnect and erase my play data at any time.</label
+          on this server for automatic updates and save my Nintendo nickname, icon and play history. I can
+          disconnect and erase this data at any time.</label
         >
         <template v-if="url">
           <a class="control" :href="url" target="_blank" rel="noopener noreferrer"

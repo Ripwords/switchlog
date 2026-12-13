@@ -144,7 +144,13 @@ globalThis.fetch = async (url, options) => {
   if (String(url).endsWith('/api/session_token'))
     return Response.json({ session_token: 'secret-nintendo-one' })
   if (String(url).endsWith('/api/token')) return Response.json({ access_token: 'access' })
-  if (String(url).endsWith('/users/me')) return Response.json({ id: '12345', nickname: 'Alice' })
+  if (String(url).endsWith('/users/me'))
+    return Response.json({
+      id: '12345',
+      nickname: 'AliceSwitch',
+      mii: { id: 'testmii', etag: 'abc123', imageOrigin: 'cdn-mii.accounts.nintendo.com' },
+      email: 'private@nintendo.example'
+    })
   if (String(url).endsWith('/play_histories'))
     return Response.json({
       playHistories: [
@@ -165,12 +171,22 @@ const linked = await call('/api/nintendo/finish', cookie + '; ' + link.cookie, {
 assert.equal(linked.status, 200)
 const page = (await call('/', cookie)).body
 assert.ok(page.includes('Confidential library'))
-assert.ok(!page.includes('secret-nintendo-one'))
+assert.doesNotMatch(page, /secret-nintendo-one|private@nintendo.example/)
+assert.match(page, /AliceSwitch/)
+assert.match(page, /<img[^>]+cdn-mii.accounts.nintendo.com\/2.0.0\/mii_images\/testmii\/abc123.png/)
+assert.match(page, /Daily playtime/)
+assert.match(page, /Game mix/)
+assert.match(page, /30m/)
+
 assert.ok((await call('/api/history', cookie)).body.includes('Confidential library'))
 const other = await signUp('Bob')
-assert.ok(!(await call('/api/library?player=Alice', other)).body.includes('Confidential library'))
+assert.doesNotMatch(
+  (await call('/api/library?player=Alice', other)).body,
+  /Confidential library|AliceSwitch|testmii/
+)
 assert.equal((await call('/api/history?player=Alice', other)).body, '[]')
 assert.equal((await call('/api/cron', '', undefined, { authorization: 'Bearer testing' })).status, 200)
 assert.equal((await call('/api/nintendo/disconnect', cookie, {})).status, 200)
 assert.equal((await call('/api/history', cookie)).body, '[]')
+assert.doesNotMatch((await call('/api/library', cookie)).body, /AliceSwitch|testmii/)
 await db.close()

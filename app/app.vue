@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { Game } from '../shared/library'
 
+import { duration, type Breakdown } from '../shared/insights'
+const group = shallowRef<Breakdown | null>(null)
 const { data, error, refresh, status } = await useFetch('/api/library', { retry: 0 })
 const games = computed(() => data.value?.games || [])
 const entry = computed(() => ['guest', 'unlinked', 'reconnect'].includes(data.value?.state || ''))
@@ -11,9 +13,17 @@ const byTime = (a: Game, b: Game) => (b.minutes ?? -1) - (a.minutes ?? -1)
 const top = computed(() => [...games.value].sort(byTime).slice(0, 3))
 const mode = ref<'grid' | 'list'>('grid')
 const query = ref('')
+function clearFilters() {
+  query.value = ''
+  group.value = null
+}
 const sort = ref('Recent')
 const visible = computed(() => {
-  const filtered = games.value.filter((g) => g.title.toLowerCase().includes(query.value.trim().toLowerCase()))
+  const filtered = games.value.filter(
+    (g) =>
+      (!group.value || group.value.matches(g)) &&
+      g.title.toLowerCase().includes(query.value.trim().toLowerCase())
+  )
   if (sort.value === 'Most played') return filtered.sort(byTime)
   if (sort.value === 'Title A–Z') return filtered.sort((a, b) => a.title.localeCompare(b.title, 'en'))
   return filtered.sort((a, b) => (b.played || '').localeCompare(a.played || ''))
@@ -21,15 +31,14 @@ const visible = computed(() => {
 const selected = ref<Game>()
 const detailOpen = ref(false)
 const historyOpen = ref(false)
-const {
-  data: changes,
-  error: historyError,
-  status: historyStatus,
-  execute: loadChanges
-} = useFetch('/api/history', { immediate: false, server: false })
-function history() {
+const changes = computed(() => data.value?.activity || [])
+const day = ref('')
+const activity = computed(() =>
+  day.value ? changes.value.filter((change) => change.date === day.value) : changes.value
+)
+function showActivity(date = '') {
+  day.value = date
   historyOpen.value = true
-  loadChanges()
 }
 function detail(game: Game) {
   selected.value = game
@@ -43,15 +52,6 @@ const timestamp = new Intl.DateTimeFormat('en-GB', {
 })
 function date(value: string | null) {
   return value ? dates.format(new Date(value)) : 'Unknown'
-}
-function duration(value: number | null) {
-  if (value === null) return 'Unreported'
-  return [
-    value >= 60 && Math.floor(value / 60).toLocaleString('en-US') + 'h',
-    (value < 60 || value % 60 !== 0) && (value % 60) + 'm'
-  ]
-    .filter(Boolean)
-    .join(' ')
 }
 const message = computed(() => {
   switch (data.value?.state) {
@@ -118,6 +118,7 @@ onUnmounted(() => clearTimeout(timer))
         <PlayerMenu
           v-if="data?.name && data.state !== 'demo'"
           :name="data.name"
+          :avatar="data.avatar"
           :linked="data.state !== 'unlinked'"
         />
       </div>
@@ -125,7 +126,9 @@ onUnmounted(() => clearTimeout(timer))
     <main class="wrap">
       <section v-if="unavailable" class="empty" role="status">
         <h1>Switchlog is unavailable</h1>
-        <p v-if="data?.state === 'unconfigured'">The site owner needs to finish setting up sign-in and storage.</p>
+        <p v-if="data?.state === 'unconfigured'">
+          The site owner needs to finish setting up sign-in and storage.
+        </p>
         <p v-else>We couldn’t load your account. Please try again.</p>
         <button class="control" :disabled="status === 'pending'" @click="refresh()">
           {{ status === 'pending' ? 'Retrying…' : 'Try again' }}
@@ -135,7 +138,7 @@ onUnmounted(() => clearTimeout(timer))
       <template v-if="!unavailable && (!entry || games.length)">
         <div class="heading">
           <h1>Play overview</h1>
-          <button v-if="games.length" class="control" @click="history">
+          <button v-if="games.length" class="control" @click="showActivity()">
             <UIcon name="i-lucide-history" />Activity
           </button>
         </div>
@@ -177,9 +180,18 @@ onUnmounted(() => clearTimeout(timer))
               </button>
             </section>
           </div>
+          <PlayInsights v-model="group" :games="games" :activity="changes" @day="showActivity" />
           <div class="toolbar">
             <h2>
               Game library <span>{{ visible.length }}</span>
+              <button
+                v-if="group"
+                class="group-filter"
+                @click="group = null"
+                :aria-label="'Clear filter ' + group.label"
+              >
+                {{ group.label }} <UIcon name="i-lucide-x" />
+              </button>
             </h2>
             <label class="control search">
               <UIcon name="i-lucide-search" />
@@ -213,7 +225,7 @@ onUnmounted(() => clearTimeout(timer))
           </div>
           <div v-if="!visible.length" class="empty">
             <h2>No matching games</h2>
-            <button class="control" @click="query = ''">Clear search</button>
+            <button class="control" @click="clearFilters">Clear filters</button>
           </div>
         </template>
         <div v-else class="empty">
@@ -265,16 +277,21 @@ onUnmounted(() => clearTimeout(timer))
     <USlideover
       v-model:open="historyOpen"
       title="Activity"
-      description="Your last 30 recorded play days, as reported by Nintendo."
+      :description="
+        day
+          ? date(day) + ' · ' + duration(activity.reduce((sum, item) => sum + item.minutes, 0))
+          : 'Your last 30 recorded play days, as reported by Nintendo.'
+      "
     >
       <template #body>
-        <p v-if="historyStatus === 'pending'">Loading activity…</p>
-        <p v-else-if="historyError">Couldn’t load activity. Reopen this panel to retry.</p>
-        <p v-else-if="!changes?.length">Nintendo hasn’t reported any recent daily activity yet.</p>
+        <button v-if="day" class="control" @click="day = ''">
+          <UIcon name="i-lucide-history" />All activity
+        </button>
+        <p v-if="!activity.length">Nintendo hasn’t reported any recent daily activity yet.</p>
         <dl v-else>
-          <div v-for="(change, index) in changes" :key="index">
+          <div v-for="(change, index) in activity" :key="index">
             <dt>
-              {{ change.title }}<small>{{ date(change.date) }}</small>
+              {{ change.title }}<small v-if="!day">{{ date(change.date) }}</small>
             </dt>
             <dd>{{ duration(change.minutes) }}</dd>
           </div>

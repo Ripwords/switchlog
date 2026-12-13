@@ -1,4 +1,4 @@
-import type { Activity, Game } from '../../shared/library.ts'
+import type { Activity, Game, PlayerProfile } from '../../shared/library.ts'
 
 // Nintendo Account and Store Play Activity. Undocumented interface, see README.
 export const clientId = '5c38e31cd085304b'
@@ -100,21 +100,53 @@ export async function mint(session: string, request = fetch) {
   return { access: String(token.access_token), identity: token.id_token as string | undefined }
 }
 
-export async function account(session: string, request = fetch) {
-  const { access } = await mint(session, request)
+function nintendoImage(value: unknown) {
+  const image = artwork(value)
+  if (!image || image.length > 2048) return null
+  const url = new URL(image)
+  return !url.port && /\.nintendo\.(com|net)$/.test(url.hostname) ? image : null
+}
+
+function miiImage(mii: { imageOrigin?: unknown; id?: unknown; etag?: unknown } | null) {
+  if (
+    !mii ||
+    typeof mii.id !== 'string' ||
+    typeof mii.etag !== 'string' ||
+    !/^[a-zA-Z0-9_-]+$/.test(mii.id) ||
+    !/^[a-zA-Z0-9_-]+$/.test(mii.etag)
+  )
+    return null
+  const origin = mii.imageOrigin || 'cdn-mii.accounts.nintendo.com'
+  if (typeof origin !== 'string' || !/^[a-z0-9.-]+$/.test(origin)) return null
+  return nintendoImage(`https://${origin}/2.0.0/mii_images/${mii.id}/${mii.etag}.png?type=face&width=128`)
+}
+
+async function readAccount(access: string, request: typeof fetch) {
   const response = await request('https://api.accounts.nintendo.com/2.0.0/users/me', {
     signal: AbortSignal.timeout(10000),
     redirect: 'error',
     headers: { ...headers, Authorization: 'Bearer ' + access }
   })
   if (!response.ok) throw new SignInRequired()
-  const { id, nickname } = await response.json()
+  const { id, nickname, imageUri, imageUrl, mii } = await response.json()
   if (typeof id !== 'string' || !id) throw new SignInRequired()
-  return { id, name: typeof nickname === 'string' && nickname.trim() ? nickname.slice(0, 40) : 'Player' }
+  const profile: PlayerProfile = {
+    name: typeof nickname === 'string' ? nickname.trim().slice(0, 40) || null : null,
+    avatar:
+      nintendoImage(imageUri) ?? nintendoImage(imageUrl) ?? nintendoImage(mii?.imageUri) ?? miiImage(mii)
+  }
+  return { id, profile }
+}
+
+export async function account(session: string, request = fetch) {
+  const { access } = await mint(session, request)
+  return readAccount(access, request)
 }
 
 export async function pull(session: string, request = fetch) {
   const token = await mint(session, request)
+  // Profile service outages must not block a successful play history refresh.
+  const accountResult = readAccount(token.access, request).catch(() => null)
   const signal = AbortSignal.timeout(15_000)
   const read = (bearer: string) =>
     request(historyUrl, {
@@ -126,5 +158,7 @@ export async function pull(session: string, request = fetch) {
   if ([401, 403].includes(response.status) && token.identity) response = await read(token.identity)
   if ([401, 403].includes(response.status)) throw new SignInRequired()
   if (!response.ok) throw Error('Nintendo history unavailable')
-  return parseHistory(await response.json())
+  const history = parseHistory(await response.json())
+  const player = await accountResult
+  return player ? { ...history, profile: player.profile } : history
 }

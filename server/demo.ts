@@ -16,32 +16,42 @@ export function demo(): Library {
     'Blue Hour',
     'Evergreen'
   ]
-  const times = [3810, 750, 12390, 8344, 1430, 5200, 380, 1420, 2750, 2070, 560, 284]
+  const times = [3810, 750, 12390, 8344, 1430, 5200, 38, 1420, 2750, 2070, 560, 284]
+  const games = names.map((title, i) => ({
+    title,
+    id: String(i),
+    platform: i % 3 ? 'Switch' : 'Switch 2',
+    minutes: times[i]!,
+    played: new Date(Date.now() - (i * i + 1) * 86400000).toISOString(),
+    image: '/demo/' + i + '.png',
+    first: String(2019 + (i % 6)) + '-05-02',
+    days: 18 + i
+  }))
   return {
     state: 'demo',
     name: 'Sample player',
     synced: null,
     updated: null,
     windowMinutes: windowMinutes(),
-    games: names.map((title, i) => ({
-      title,
-      id: String(i),
-      platform: 'Switch',
-      minutes: times[i]!,
-      played: new Date(Date.now() - (i * i + 1) * 86400000).toISOString(),
-      image: '/demo/' + i + '.png',
-      first: '2025-05-02',
-      days: 18 + i
-    }))
+    games,
+    activity: sampleHistory(games)
   }
 }
 
-export function sampleHistory() {
-  return demo()
-    .games.slice(0, 6)
-    .map((game, i) => ({
-      date: game.played!.slice(0, 10),
-      title: game.title,
-      minutes: 22 + i * 17
-    }))
+export function sampleHistory(games = demo().games) {
+  const minutes = [
+    67, 48, 84, 0, 123, 42, 56, 110, 0, 76, 108, 34, 56, 95, 0, 158, 117, 55, 102, 69, 31, 0, 98, 67, 122, 83,
+    21, 57, 93, 36
+  ]
+  return minutes.flatMap((minutes, i) =>
+    minutes
+      ? [
+          {
+            date: new Date(Date.now() - (i + 1) * 86400000).toISOString().slice(0, 10),
+            title: games[Math.floor(Math.sqrt(i))]!.title,
+            minutes
+          }
+        ]
+      : []
+  )
 }
