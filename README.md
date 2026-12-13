@@ -72,7 +72,7 @@ Select **Sync now** (the refresh icon in the header) to fetch the latest playtim
 
 Open **Calendar → Extended History** to look for older days. Your console must be [paired with Nintendo Switch Parental Controls](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/). You can leave the playtime limit set to **No Limit**.
 
-Use the separate Nintendo sign-in, choose the console, then select your own player profile. Switchlog checks available monthly reports in batches. Use **Check month** to request a specific month, including one earlier than the listed reports.
+Use the separate Nintendo sign-in, choose the console, then select your own player profile. Switchlog checks Nintendo’s listed reports first, then looks for missing months in batches of three. It uses the earliest first-play date in your library to look further back. Use **Check month** to retry a specific month or look for an even older report.
 
 A blank day means Switchlog has no record for that date. Nintendo may no longer have the report, and lifetime totals cannot tell you which days you played. [How sync and missing days work](./docs/hosting.md#sync-and-history)
 

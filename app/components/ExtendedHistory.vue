@@ -227,6 +227,7 @@ p {
 }
 form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-top: 12px;
 }
@@ -258,7 +259,9 @@ label {
 }
 select,
 input:not([type='checkbox']) {
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   display: block;
   border: 1px solid var(--stroke);

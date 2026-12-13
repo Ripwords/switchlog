@@ -403,7 +403,8 @@ globalThis.fetch = async (url, opts) => {
   }
   if (target.pathname.endsWith('/fetchLatestMonthlySummary'))
     return Response.json({
-      available: [9, 10, 11, 12].map((month) => ({ year: 2025, month })),
+      // October is retrievable directly even though Nintendo omits it from the catalog.
+      available: [9, 11, 12].map((month) => ({ year: 2025, month })),
       summary: report('2025-12')
     })
   if (target.pathname.endsWith('/fetchMonthlySummary')) {
@@ -446,9 +447,10 @@ snapshotQueries = 0
 const batch = await call(reportUrl, cookie, {})
 assert.equal(snapshotQueries, 2, 'one claim and one save for three months')
 assert.equal(JSON.parse(batch.body).state, 'pending')
-assert.deepEqual(monthRequests, ['2025-12', '2025-11', '2025-10'])
+assert.deepEqual(monthRequests, ['2025-12', '2025-11', '2025-09'])
 assert.equal((await call('/api/cron', '', undefined, { authorization: 'Bearer testing' })).status, 200)
-assert.deepEqual(monthRequests, ['2025-12', '2025-11', '2025-10', '2025-09'])
+assert.deepEqual(monthRequests, ['2025-12', '2025-11', '2025-09', '2025-10'])
+assert.equal(JSON.parse((await call('/api/calendar?month=2025-10', cookie)).body).activity[0].minutes, 25)
 const current = await call('/api/library', cookie)
 assert.doesNotMatch(current.body, /extended-secret|private-player-id|private-device-id|confidential-serial/)
 assert.equal(JSON.parse(current.body).extended.months, 4)

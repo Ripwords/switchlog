@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { PGlite } from '@electric-sql/pglite'
 import { randomBytes } from 'node:crypto'
 import { initialize, linkPlayer, sync, historyFor, manualSync, scheduled } from '../server/utils/store.ts'
-import { calendarDate } from '../shared/calendar.ts'
+import { calendarDate, monthOffset } from '../shared/calendar.ts'
 import { connectHistory, syncHistory } from '../server/utils/extended.ts'
 import { monthlyDays, recentDays } from '../server/utils/reports.ts'
 
@@ -169,6 +169,56 @@ test('empty monthly reports release the lease and allow immediate further checks
   await db.query("UPDATE extended_history SET manual_after=manual_after-interval '10 seconds'")
   assert.equal((await check('05')).state, 'ready')
   assert.equal((await check('05')).state, 'limited')
+})
+
+test('automatic history fills unlisted months and revisits empty gaps when listed', async (t) => {
+  process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
+  const db = new PGlite()
+  t.after(() => db.close())
+  await db.exec('CREATE TABLE "user" (id text PRIMARY KEY); INSERT INTO "user" VALUES (1)')
+  await initialize(db)
+  await linkPlayer(db, '1', 'na', 'store')
+  await connectHistory(db, '1', { session: 'private', device: 'console', profile: 'personal' })
+  const current = calendarDate().slice(0, 7)
+  const months = Array.from({ length: 6 }, (_, i) => monthOffset(current, -1 - i))
+  const [latest, gap, empty, older, missing, first] = months as [string, string, string, string, string, string]
+  const listed = [latest, older]
+  const calls: string[] = []
+  const fake: typeof fetch = async (url) => {
+    const { pathname, searchParams } = new URL(String(url))
+    if (pathname.endsWith('/api/token')) return Response.json({ id_token: 'test', access_token: 'test' })
+    if (pathname.endsWith('/fetchDailySummaries')) return Response.json({ dailySummaries: [] })
+    if (pathname.endsWith('/fetchLatestMonthlySummary'))
+      return Response.json({
+        available: listed.map((m) => ({ year: Number(m.slice(0, 4)), month: Number(m.slice(5)) }))
+      })
+    const month = searchParams.get('year') + '-' + searchParams.get('month')
+    calls.push(month)
+    if (month === empty && !listed.includes(empty)) return Response.json({ summary: null })
+    if (month === missing) return new Response(null, { status: 404 })
+    const games = { [item.meta.applicationId]: { totalTime: 31 } }
+    const dailyStats = [{ date: month + '-02', games }]
+    return Response.json({ summary: { players: [{ profile, summary: { dailyStats } }] } })
+  }
+  t.mock.method(globalThis, 'fetch', fake)
+  // An existing connection already finished the advertised reports.
+  await db.query('UPDATE extended_history SET completed=$1', [JSON.stringify(listed)])
+  await db.query('UPDATE players SET synced=now(), games=$1', [
+    JSON.stringify([{ first: first + '-01T00:00:00Z' }])
+  ])
+  const run = () => syncHistory(db, '1', 360)
+  assert.equal((await run()).state, 'pending')
+  assert.deepEqual(calls, [gap, empty, missing])
+  assert.equal((await scheduled(db)).checked, 1)
+  assert.deepEqual(calls, [gap, empty, missing, first])
+  assert.deepEqual((await historyFor(db, '1')).map((row) => row.date), [gap + '-02', first + '-02'])
+  await db.exec('UPDATE extended_history SET due=now()')
+  assert.equal((await run()).state, 'ready')
+  assert.equal(calls.length, 4)
+  listed.push(empty)
+  await db.exec('UPDATE extended_history SET due=now()')
+  assert.deepEqual(await run(), { state: 'ready', saved: 1, found: false })
+  assert.deepEqual(calls.slice(4), [empty])
 })
 
 test('mixed cron batches save each source once and preserve Store precedence', async (t) => {

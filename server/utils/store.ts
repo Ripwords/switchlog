@@ -1,4 +1,4 @@
-import { extendedSchema, fetchHistory, saveHistories } from './extended.ts'
+import { extendedSchema, fetchHistory, historyProgress, saveHistories, type HistoryProgress } from './extended.ts'
 import { calendarDate, monthOffset, playDays, type CalendarPage } from '../../shared/calendar.ts'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -221,9 +221,9 @@ export async function manualSync(
       UPDATE extended_history h SET lease=$2, lease_until=now()+interval '60 seconds'
       FROM store_job s WHERE h.player=s.id AND h.state!='reconnect'
         AND (h.lease_until IS NULL OR h.lease_until<=now())
-      RETURNING h.credential,h.completed
+      RETURNING h.credential,${historyProgress}
     )
-    SELECT s.credential,h.credential AS history,h.completed,
+    SELECT s.credential,h.credential AS history,h.progress,
       ceil(extract(epoch FROM t.manual_after-now()))::int AS wait_seconds
     FROM target t LEFT JOIN store_job s ON true LEFT JOIN history_job h ON true`,
     [id, lease]
@@ -232,7 +232,7 @@ export async function manualSync(
   if (job?.credential) {
     const [store, history] = await Promise.all([
       fetchStore(id, String(job.credential), fetchGames),
-      job.history ? fetchHistory(id, String(job.history), job.completed as string[]) : undefined
+      job.history ? fetchHistory(id, String(job.history), job.progress as HistoryProgress) : undefined
     ])
     await saveStores(db, lease, [store])
     if (history) await saveHistories(db, lease, windowMinutes(), [history])
@@ -359,10 +359,10 @@ async function claimBatch(db: Database, minutes: number, lease: string) {
       FROM batch b WHERE p.id=b.id AND NOT b.history RETURNING p.id,p.credential
     ), reports AS (
       UPDATE extended_history h SET lease=$2,lease_until=now()+interval '60 seconds'
-      FROM batch b WHERE h.player=b.id AND b.history RETURNING h.player AS id,h.credential,h.completed
+      FROM batch b WHERE h.player=b.id AND b.history RETURNING h.player AS id,h.credential,${historyProgress}
     )
-    SELECT id,credential,NULL::jsonb AS completed,false AS history FROM stores
-    UNION ALL SELECT id,credential,completed,true FROM reports`,
+    SELECT id,credential,NULL::jsonb AS progress,false AS history FROM stores
+    UNION ALL SELECT id,credential,progress,true FROM reports`,
     [minutes, lease]
   )
   return rows
@@ -386,7 +386,7 @@ export async function scheduled(db: Database, fetchGames = pull) {
       Promise.all(
         jobs
           .filter((job) => job.history)
-          .map((job) => fetchHistory(String(job.id), String(job.credential), job.completed as string[]))
+          .map((job) => fetchHistory(String(job.id), String(job.credential), job.progress as HistoryProgress))
       )
     ])
     if (stores.length) await saveStores(db, lease, stores)
