@@ -80,8 +80,34 @@ async function check() {
       icon: 'i-lucide-circle-check'
     })
 }
+let extendedTimer: ReturnType<typeof setTimeout> | undefined
+let checkingReports = false
+async function refreshReports() {
+  if (checkingReports) return
+  checkingReports = true
+  try {
+    if (data.value?.extended?.state === 'pending') {
+      await $fetch('/api/extended/sync', { method: 'POST', headers: { 'x-switchlog': '1' }, body: {} })
+    }
+    await refresh()
+  } catch {
+    toast.add({ title: 'Extended History will retry on your next visit.' })
+  } finally {
+    checkingReports = false
+  }
+}
 let timer: ReturnType<typeof setTimeout> | undefined
 onMounted(() => {
+  watch(
+    data,
+    (library) => {
+      clearTimeout(extendedTimer)
+      const state = library?.extended?.state
+      if (state === 'pending' || state === 'syncing')
+        extendedTimer = setTimeout(refreshReports, state === 'pending' ? 500 : 3000)
+    },
+    { immediate: true }
+  )
   watch(
     () => [data.value?.state, status.value],
     () => {
@@ -92,7 +118,10 @@ onMounted(() => {
     { immediate: true }
   )
 })
-onUnmounted(() => clearTimeout(timer))
+onUnmounted(() => {
+  clearTimeout(timer)
+  clearTimeout(extendedTimer)
+})
 </script>
 
 <template>
@@ -118,6 +147,7 @@ onUnmounted(() => clearTimeout(timer))
           :name="data.name"
           :avatar="data.avatar"
           :linked="data.state !== 'unlinked'"
+          @calendar="showCalendar()"
         />
       </div>
     </header>
@@ -285,6 +315,7 @@ onUnmounted(() => clearTimeout(timer))
       <template #body>
         <PlayCalendar
           :initial-day="calendarDay"
+          :extended="data?.extended"
           :games="games"
           :demo="data?.state === 'demo'"
           @changed="refresh()"

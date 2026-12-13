@@ -19,7 +19,7 @@ For live data, use a dedicated Neon database. This workspace has a private local
 | RESEND_FROM_EMAIL | A bare sender address such as `login@yourdomain.com`. Switchlog adds the display name. |
 | SYNC_WINDOW_MINUTES | Defaults to 360. Accepts integers from 5 to 1440. |
 
-Run `bun run db:migrate` and restart `bun run dev`. Migrations create Better Auth's tables followed by two application tables. Vercel runs these migrations during production builds. Preview deployments skip migrations. Use a separate database branch and secrets for nonproduction work.
+Run `bun run db:migrate` and restart `bun run dev`. Migrations create Better Auth's tables followed by the application tables. Vercel runs these migrations during production builds. Preview deployments skip migrations. Use a separate database branch and secrets for nonproduction work.
 
 Signed-out visits skip session and library queries when the browser has no Better Auth session cookie. A standard direct Neon endpoint is converted to its pooled hostname automatically. For a session or library error, check the Vercel function logs for `Switchlog request failed` and the stage and error code. No credentials are included in this diagnostic.
 
@@ -44,11 +44,21 @@ Nintendo can change this interface or revoke a session. Live authorization needs
 
 Select Calendar beside Play overview or open a day from the daily chart. Each month shows recorded hours, active dates and distinct games. Selecting a date opens that day's games in descending playtime order. The Activity list still covers the latest 30 play days.
 
-Nintendo's [Parental Controls calendar](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/) uses linked consoles. Switchlog reads the signed-in player's [Nintendo Store activity](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/), which already includes recent daily totals per title. Each sync saves these records under the dates Nintendo supplied. The regular sync uses the linked player's Store account. Parental Controls reports require a separate sign-in to the local helper.
+Nintendo's [Parental Controls calendar](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/) uses linked consoles. Switchlog reads the signed-in player's [Nintendo Store activity](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/), which already includes recent daily totals per title. Each sync saves these records under the dates Nintendo supplied. The regular sync uses the linked player's Store account. Parental Controls reports require a separate Nintendo sign-in.
 
 The authenticated `/api/calendar?month=YYYY-MM` route queries only that player's stored month in Neon. Browsing the calendar never triggers a Nintendo sync. Older saved dates remain accessible as new ones arrive. A blank day means there is no daily record. Lifetime totals cannot reconstruct missing dates. Disconnecting Nintendo removes the entire calendar.
 
-### Import older days from Parental Controls
+### Extended History on the web
+
+After linking Nintendo Store, open **Calendar → Extended History**. You need a console paired with Nintendo Switch Parental Controls and authorization to view that console's reports. Review the access notice, sign in on Nintendo's site and copy the one-time return link to the same browser. Choose the console and your own player profile. No Python installation, separate backend service or additional environment variable is required.
+
+This is an unofficial integration. The requested console permission can grant broader access than play reports. The backend only reads owned consoles and play summaries. It never changes settings. Household profiles may be visible during setup. Only the selected profile's game times are saved. The setup expires after ten minutes per step. A single-use browser cookie protects each step. The server encrypts the Nintendo session and selected IDs in Neon using SWITCHLOG_KEY. Keep the key private and never log callbacks, cookies or Nintendo payloads.
+
+The Vercel migration creates history_setup and extended_history, plus a reference on play_days. Browser visits and Vercel Cron resume the backfill in batches of three advertised months, then check for new reports on the normal rolling schedule. Store reports take precedence. Disconnecting Extended History removes its session and synced dates, keeping Store dates and separate manual imports. A revoked session requires reconnecting.
+
+**Check month** makes one direct report request for the selected month, including dates before the advertised list. Nintendo may return no report. The application never estimates missing game minutes. A paired console, profile availability and Nintendo's retained data determine coverage. The implementation uses the [public client's report definitions](https://github.com/pantherale0/pynintendoparental/blob/main/pynintendoparental/const.py) and published examples below. Confirm the authorization scopes and report access with a real account before relying on the integration.
+
+### Optional local import
 
 This optional import requires a console already paired with [Nintendo Switch Parental Controls](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/). Only use a console and profile you are authorized to access. The regular Store sync continues to run on its schedule.
 
@@ -56,6 +66,8 @@ This optional import requires a console already paired with [Nintendo Switch Par
 2. In the download folder run `uv run switchlog_history.py` with [uv](https://docs.astral.sh/uv/). Open the printed Nintendo sign-in URL in your own browser. Paste the private return link only into the hidden terminal prompt. The helper uses an in-memory session. Keep the terminal output private.
 3. Select your paired console and your own profile. The helper reads the advertised monthly reports and recent daily reports. Reports can contain other household members' data. Processing stays local and only the selected profile's dates, game IDs, titles and minutes go into `switchlog-history.json`. The file is private play history. Remove it after import.
 4. In the calendar choose that file, check the date range and select **Add missing days**. The importer accepts up to 1 MiB and 10,000 game rows. It adds only dates that have no stored record. For overlapping reports from multiple consoles, the first saved date wins. A subsequent Store sync for the same date replaces the import. **Remove imported days** deletes only records still marked as imported.
+
+To check a specific month with the local helper, use `uv run switchlog_history.py --month 2025-11`. This requests that month directly and writes a separate dated export if Nintendo supplies records.
 
 The [monthly example](https://raw.githubusercontent.com/pantherale0/pynintendoparental/main/tests/fixtures/device_monthly_summary.json) has per-player `summary.dailyStats[].games[applicationId].totalTime` and a ranking with game metadata. The [daily example](https://raw.githubusercontent.com/pantherale0/pynintendoparental/main/tests/fixtures/device_daily_summaries.json) has `players[].playedGames[].playingTime`. The helper reads those game minutes and skips days still being calculated in the daily report. It ignores household totals, menu time, and older formats that use different units. Missing reports cannot be reconstructed from lifetime totals. Availability depends on the console and the months Nintendo still provides.
 

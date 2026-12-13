@@ -5,6 +5,14 @@ from public.switchlog_history import extract, reports
 
 
 class CalendarReports(unittest.IsolatedAsyncioTestCase):
+    async def test_request_month_outside_catalog(self):
+        api = AsyncMock()
+        api.async_get_device_monthly_summary.return_value = {"json": {"summary": {"players": []}}}
+        self.assertEqual(await reports(api, "console", "2025-11"), ([{"players": []}], []))
+        api.async_get_device_monthly_summary.assert_awaited_once_with("console", 2025, 11)
+        api.async_get_device_monthly_summaries.assert_not_called()
+        api.async_get_device_daily_summaries.assert_not_called()
+
     async def test_selects_only_requested_players_game_minutes(self):
         app_id = "0100000000000001"
         meta = {"applicationId": app_id, "title": "Lake"}

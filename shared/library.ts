@@ -10,7 +10,7 @@ export interface Game {
 }
 
 export interface Activity {
-  // Only entries from a local Parental Controls report have this identifier.
+  extended?: boolean
   applicationId?: string
   gameId?: string
   image?: string | null
@@ -23,7 +23,13 @@ export interface PlayerProfile {
   avatar: string | null
 }
 
+export interface ExtendedStatus {
+  state: 'pending' | 'syncing' | 'ready' | 'reconnect' | 'failed'
+  months: number
+  synced: string | null
+}
 export interface Library {
+  extended?: ExtendedStatus
   avatar?: string | null
   activity?: Activity[]
   name?: string

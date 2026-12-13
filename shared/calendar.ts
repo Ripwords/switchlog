@@ -59,6 +59,7 @@ export function calendarMonth(month: string, activity: Activity[], games: Game[]
     return {
       date,
       number: i + 1,
+      extended: activity.some((item) => item.date === date && item.extended),
       imported: activity.some((item) => item.date === date && !!item.applicationId),
       minutes,
       entries: [...entries.values()].sort((a, b) => b.minutes - a.minutes)

@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { authClient } from '../utils/client'
+const emit = defineEmits<{ calendar: [] }>()
+function calendar() {
+  open.value = false
+  emit('calendar')
+}
 defineProps<{ name: string; linked: boolean; avatar?: string | null }>()
 const failedImage = ref('')
 const open = ref(false)
@@ -65,6 +70,9 @@ function settings() {
     <template #body>
       <div class="account">
         <button class="control" :disabled="busy" @click="action('logout')">Sign out</button>
+        <button v-if="linked" class="control" :disabled="busy" @click="calendar">
+          Calendar and Extended History
+        </button>
         <button v-if="linked" class="control" :disabled="busy" @click="action('disconnect')">
           Disconnect Nintendo and erase play data
         </button>

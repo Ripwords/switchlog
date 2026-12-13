@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { calendarMonth, monthOffset, type CalendarPage } from '../../shared/calendar'
 import { duration } from '../../shared/insights'
-import type { Game } from '../../shared/library'
+import type { Game, ExtendedStatus } from '../../shared/library'
 
-const props = defineProps<{ games: Game[]; initialDay?: string; demo?: boolean }>()
+const props = defineProps<{ games: Game[]; initialDay?: string; demo?: boolean; extended?: ExtendedStatus }>()
 const emit = defineEmits<{ changed: [] }>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date())
 const newest = [today, props.initialDay || ''].sort().at(-1)!.slice(0, 7)
@@ -56,6 +56,13 @@ watch(
     }
   },
   { immediate: true }
+)
+
+watch(
+  () => props.extended?.synced,
+  () => {
+    retry.value++
+  }
 )
 
 function imported(date: string | null) {
@@ -146,7 +153,8 @@ function intensity(minutes: number) {
       <template v-if="day">
         <h3>{{ dayLabel.format(new Date(day.date)) }}</h3>
         <div class="day-duration">{{ duration(day.minutes) }}</div>
-        <small v-if="day.imported">Imported from Parental Controls</small>
+        <small v-if="day.extended">Extended History</small>
+        <small v-else-if="day.imported">Imported from Parental Controls</small>
         <div v-for="entry in day.entries" :key="entry.key" class="day-game">
           <Cover :game="entry" />
           <div>
@@ -161,6 +169,7 @@ function intensity(minutes: number) {
       <p class="record-note">
         Only days reported by Nintendo and saved by Switchlog appear here. A blank day may have missing data.
       </p>
+      <ExtendedHistory v-if="!demo" :connection="extended" :earliest="earliest" @changed="imported" />
       <HistoryImport v-if="!demo" @changed="imported" />
     </section>
   </div>
@@ -270,34 +279,37 @@ h3 {
   letter-spacing: -0.025em;
 }
 .dates button:disabled {
-  background: #f6f6f9;
-  color: #888b96;
+  background: #f6f7f9;
+  color: #676f7a;
   cursor: default;
 }
-.dates button[aria-pressed='true'],
-.dates button:enabled:hover {
+.dates button[aria-pressed='true'] {
   box-shadow:
-    0 0 0 2px white,
-    0 0 0 4px var(--ink);
+    0 0 0 1px white,
+    0 0 0 2.5px #52677c;
 }
 .dates button:enabled:hover:not([aria-pressed='true']) {
-  box-shadow: inset 0 0 0 2px #5c193e60;
+  box-shadow: inset 0 0 0 1.5px #52677c85;
+}
+.dates button:focus-visible {
+  outline: 2px solid #2d4257;
+  outline-offset: 2px;
 }
 [data-level='1'] {
-  background: #ffe9e9;
-  color: #8c2031;
+  background: #e8edf2;
+  color: #394b5e;
 }
 [data-level='2'] {
-  background: #ffb6b7;
-  color: #712032;
+  background: #d4dfe9;
+  color: #314458;
 }
 [data-level='3'] {
-  background: #e63450;
-  color: white;
+  background: #b9cadb;
+  color: #25394d;
 }
 [data-level='4'] {
-  background: #9a153f;
-  color: white;
+  background: #99b0c6;
+  color: #192e43;
 }
 .key {
   justify-content: flex-end;
@@ -358,7 +370,7 @@ h3 {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #e63450;
+  background: #7992ab;
 }
 .record-note,
 .calendar-error,

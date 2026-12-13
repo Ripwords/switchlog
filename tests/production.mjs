@@ -224,6 +224,129 @@ assert.equal((await call(archivePath, cookie, undefined, { 'x-switchlog': '1' },
 assert.doesNotMatch((await call('/api/history', cookie)).body, /Collected title/)
 assert.deepEqual(JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body), january)
 assert.equal((await call('/api/cron', '', undefined, { authorization: 'Bearer testing' })).status, 200)
+// Use the actual deployed handlers and PostgreSQL schema with mocked Nintendo reports.
+const setupUrl = '/api/extended/setup'
+const reportUrl = '/api/extended/sync'
+const originalFetch = globalThis.fetch
+const appId = '0100ABCDEF123456'
+const profile = { playerId: 'private-player-id', nickname: 'River' }
+const deviceId = 'private-device-id'
+const monthRequests = []
+const report = (month) => ({
+  players: [
+    {
+      profile,
+      summary: {
+        ranking: [{ stat: { meta: { applicationId: appId, title: 'Archive game' } } }],
+        dailyStats: [{ date: month + '-02', totalTime: 111, games: { [appId]: { totalTime: 25 } } }]
+      }
+    },
+    {
+      profile: { playerId: 'other-player', nickname: 'Sky' },
+      summary: { dailyStats: [{ date: month + '-03', games: { [appId]: { totalTime: 89 } } }] }
+    }
+  ]
+})
+globalThis.fetch = async (url, opts) => {
+  const target = new URL(String(url))
+  if (target.pathname.endsWith('/api/session_token')) {
+    const params = new URLSearchParams(String(opts.body))
+    assert.equal(params.get('client_id'), '54789befb391a838')
+    return Response.json({ session_token: 'extended-secret' })
+  }
+  if (
+    target.pathname.endsWith('/api/token') &&
+    JSON.parse(String(opts.body)).session_token === 'extended-secret'
+  ) {
+    assert.equal(JSON.parse(String(opts.body)).client_id, '54789befb391a838')
+    return Response.json({ id_token: 'extended-identity', access_token: 'extended-access' })
+  }
+  if (target.hostname !== 'app.lp1.znma.srv.nintendo.net') return originalFetch(url, opts)
+  assert.equal(opts.headers.Authorization, 'Bearer extended-identity')
+  assert.equal(opts.redirect, 'error')
+  assert.equal(opts.method ?? 'GET', 'GET')
+  if (target.pathname.endsWith('/fetchOwnedDevices'))
+    return Response.json({ ownedDevices: [{ label: 'Portable', deviceId, serial: 'confidential-serial' }] })
+  assert.equal(target.searchParams.get('deviceId'), deviceId)
+  if (target.pathname.endsWith('/fetchDailySummaries'))
+    return Response.json({
+      dailySummaries: [
+        {
+          date: '2026-01-01',
+          players: [
+            {
+              profile,
+              playedGames: [{ meta: { applicationId: appId, title: 'Archive game' }, playingTime: 56 }]
+            }
+          ]
+        }
+      ]
+    })
+  if (target.pathname.endsWith('/fetchLatestMonthlySummary'))
+    return Response.json({
+      available: [9, 10, 11, 12].map((month) => ({ year: 2025, month })),
+      summary: report('2025-12')
+    })
+  if (target.pathname.endsWith('/fetchMonthlySummary')) {
+    const month = target.searchParams.get('year') + '-' + target.searchParams.get('month')
+    monthRequests.push(month)
+    return Response.json({ summary: report(month) })
+  }
+  throw Error('Unexpected parental request')
+}
+assert.equal((await call(setupUrl, '', { step: 'start', consent: true })).status, 401)
+assert.equal((await call(setupUrl, cookie, { step: 'start' })).status, 400)
+const start = await call(setupUrl, cookie, { step: 'start', consent: true })
+const authURL = new URL(JSON.parse(start.body).url)
+assert.doesNotMatch(authURL.searchParams.get('scope'), /Setting|update|create/)
+const returnLink =
+  authURL.searchParams.get('redirect_uri') +
+  '#session_token_code=mock&state=' +
+  authURL.searchParams.get('state')
+const authInput = { step: 'authorize', callback: returnLink }
+assert.equal((await call(setupUrl, other + '; ' + start.cookie, authInput)).status, 400)
+const consoles = await call(setupUrl, cookie + '; ' + start.cookie, authInput)
+assert.deepEqual(JSON.parse(consoles.body), { step: 'device', choices: ['Portable'] })
+assert.equal((await call(setupUrl, cookie + '; ' + start.cookie, authInput)).status, 400)
+const profiles = await call(setupUrl, cookie + '; ' + consoles.cookie, { step: 'device', index: 0 })
+assert.deepEqual(JSON.parse(profiles.body), { step: 'profile', choices: ['River', 'Sky'] })
+const connected = await call(setupUrl, cookie + '; ' + profiles.cookie, {
+  step: 'profile',
+  index: 0,
+  consent: true
+})
+assert.equal(connected.status, 200)
+assert.equal(JSON.parse(connected.body).step, 'connected')
+assert.doesNotMatch(
+  JSON.stringify((await db.query('select * from extended_history')).rows),
+  /extended-secret|private-player-id|private-device-id/
+)
+assert.equal((await db.query('select * from history_setup')).rows.length, 0)
+const batch = await call(reportUrl, cookie, {})
+assert.equal(JSON.parse(batch.body).state, 'pending')
+assert.deepEqual(monthRequests, ['2025-12', '2025-11', '2025-10'])
+assert.equal((await call('/api/cron', '', undefined, { authorization: 'Bearer testing' })).status, 200)
+assert.deepEqual(monthRequests, ['2025-12', '2025-11', '2025-10', '2025-09'])
+const current = await call('/api/library', cookie)
+assert.doesNotMatch(current.body, /extended-secret|private-player-id|private-device-id|confidential-serial/)
+assert.equal(JSON.parse(current.body).extended.months, 4)
+assert.equal(JSON.parse(current.body).extended.state, 'ready')
+assert.deepEqual(
+  JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body).activity,
+  january.activity
+)
+const september = JSON.parse((await call('/api/calendar?month=2025-09', cookie)).body)
+assert.equal(september.activity.length, 1)
+assert.equal(september.activity[0].minutes, 25)
+assert.equal((await call(reportUrl, cookie, { month: '2025-13' })).status, 400)
+assert.equal(JSON.parse((await call(reportUrl, cookie, { month: '2025-08' })).body).found, true)
+assert.doesNotMatch((await call('/api/history', other)).body, /Archive game/)
+await call(archivePath, cookie, undefined, { 'x-switchlog': '1' }, 'DELETE')
+assert.match((await call('/api/history', cookie)).body, /Archive game/)
+assert.equal((await call(setupUrl, cookie, { step: 'disconnect' })).status, 200)
+assert.deepEqual(JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body), january)
+assert.doesNotMatch((await call('/api/history', cookie)).body, /Archive game/)
+globalThis.fetch = originalFetch
 assert.equal((await call('/api/nintendo/disconnect', cookie, {})).status, 200)
 assert.equal((await call('/api/history', cookie)).body, '[]')
 assert.doesNotMatch((await call('/api/library', cookie)).body, /AliceSwitch|testmii/)

@@ -8,6 +8,7 @@ Run with uv run switchlog_history.py. No Switchlog credentials are needed.
 The output includes only dates, game IDs, game titles and play minutes.
 """
 
+import argparse
 import asyncio
 import getpass
 import json
@@ -88,7 +89,15 @@ def extract(monthly, daily, selected):
             for day, games in sorted(days.items()) for key, minutes in sorted(games.items())]
 
 
-async def reports(api, device):
+async def reports(api, device, requested=None):
+    if requested:
+        year, month = map(int, requested.split("-"))
+        result = await api.async_get_device_monthly_summary(device, year, month)
+        summary = result["json"].get("summary")
+        if not summary:
+            raise SystemExit(f"Nintendo returned no monthly report for {requested}.")
+        return [summary], []
+
     catalog = (await api.async_get_device_monthly_summaries(device))["json"]
     months = {(int(m["year"]), int(m["month"])) for m in catalog["available"]}
     monthly = []
@@ -103,7 +112,7 @@ async def reports(api, device):
     return monthly, daily
 
 
-async def main():
+async def main(requested):
     import aiohttp
     from pynintendoparental.api import Api
     from pynintendoparental.authenticator import Authenticator
@@ -121,7 +130,7 @@ async def main():
         api = Api(auth, "Asia/Kuala_Lumpur", "en-GB")
         devices = (await api.async_get_account_devices())["json"]["ownedDevices"]
         device = choose("console", [(d["deviceId"], d["label"]) for d in devices])
-        monthly, daily = await reports(api, device)
+        monthly, daily = await reports(api, device, requested)
 
     players = {}
     for report in monthly + daily:
@@ -131,19 +140,27 @@ async def main():
                 players[key] = player["profile"].get("nickname") or "Unnamed"
     selected = choose("profile", list(players.items()))
     records = extract(monthly, daily, selected)
+    if requested:
+        records = [r for r in records if r["date"].startswith(requested + "-")]
     if not records:
         raise SystemExit("Nintendo returned no supported daily game records for that profile.")
-    target = Path("switchlog-history.json")
+    target = Path(f"switchlog-history-{requested}.json" if requested else "switchlog-history.json")
     if target.exists():
-        raise SystemExit("Move the existing switchlog-history.json first. Nothing overwritten.")
+        raise SystemExit(f"Move the existing {target} first. Nothing overwritten.")
     with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
         json.dump({"format": "switchlog-calendar-v1", "records": records}, out, ensure_ascii=False)
     print(f"Saved {len(records)} game records to {target}. Open Calendar in Switchlog to review and import.")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--month", help="Request one report by date, for example 2025-11.")
+    args = parser.parse_args()
+    if args.month and (not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", args.month)
+                       or not "2017-03" <= args.month <= date.today().isoformat()[:7]):
+        parser.error("Choose a past or current month in YYYY-MM format.")
     try:
-        asyncio.run(main())
+        asyncio.run(main(args.month))
     except KeyboardInterrupt:
         raise SystemExit("Cancelled.") from None
     except Exception as exc:

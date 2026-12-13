@@ -96,7 +96,7 @@ export function parseHistory(payload: unknown) {
   return { games, daily, updated: 'lastUpdatedAt' in payload ? iso(payload.lastUpdatedAt) : null }
 }
 
-export async function mint(session: string, request = fetch) {
+export async function mint(session: string, request = fetch, client = clientId) {
   if (!session) throw new SignInRequired()
   const signal = AbortSignal.timeout(20_000)
   const auth = await request(accounts + '/api/token', {
@@ -105,7 +105,7 @@ export async function mint(session: string, request = fetch) {
     redirect: 'error',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      client_id: clientId,
+      client_id: client,
       session_token: session,
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer-session-token'
     })

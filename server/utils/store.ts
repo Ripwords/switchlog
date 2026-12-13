@@ -1,3 +1,4 @@
+import { extendedSchema, syncHistory } from './extended.ts'
 import type { CalendarPage } from '../../shared/calendar.ts'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -58,6 +59,7 @@ export async function initialize(db: Database) {
     player text NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     played date NOT NULL, activity jsonb NOT NULL, PRIMARY KEY (player, played)
   )`)
+  await extendedSchema(db)
 }
 
 export async function linkPlayer(
@@ -115,6 +117,10 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
   async function current() {
     const { rows } = await db.query(
       `SELECT games, synced, updated, reconnect, profile,
+      (SELECT json_build_object('state',CASE WHEN h.lease_until>now() THEN 'syncing'
+        WHEN h.due<=now() THEN 'pending' ELSE h.state END,
+        'months',jsonb_array_length(h.completed),'synced',h.synced)
+       FROM extended_history h WHERE h.player=$1) AS extended,
       COALESCE(lease_until > now(), false) AS busy, retry_after IS NOT NULL AS failed,
       (profile IS NULL OR synced IS NULL OR synced <= now() - $2 * interval '1 minute')
         AND (retry_after IS NULL OR retry_after <= now()) AS due
@@ -135,6 +141,7 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
       }
     const profile = row.profile as PlayerProfile | null
     const library: Library = {
+      extended: (row.extended || undefined) as Library['extended'],
       name: profile?.name || undefined,
       avatar: profile?.avatar ?? null,
       games: row.games as Game[],
@@ -173,7 +180,7 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
       WHERE id=$1 AND lease=$2 RETURNING id
     ) INSERT INTO play_days(player,played,activity)
       SELECT saved.id, d.key::date, d.value FROM saved CROSS JOIN jsonb_each($5::jsonb) d
-      ON CONFLICT (player,played) DO UPDATE SET activity=excluded.activity`,
+      ON CONFLICT (player,played) DO UPDATE SET activity=excluded.activity, extension=NULL`,
       [
         id,
         lease,
@@ -194,20 +201,26 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
 }
 
 export async function scheduled(db: Database, fetchGames = pull) {
+  await db.query('DELETE FROM history_setup WHERE expires <= now()')
   const stop = Date.now() + 225_000
   const result = { checked: 0, failed: 0, reconnect: 0, remaining: false }
   while (Date.now() < stop) {
     const { rows } = await db.query(
-      `SELECT id FROM players WHERE NOT reconnect
+      `SELECT id, false AS history, synced AS priority FROM players WHERE NOT reconnect
       AND (synced IS NULL OR synced <= now()-$1 * interval '1 minute')
       AND (lease_until IS NULL OR lease_until<=now()) AND (retry_after IS NULL OR retry_after<=now())
-      ORDER BY synced NULLS FIRST, id LIMIT 4`,
+      UNION ALL
+      SELECT player, true, due FROM extended_history WHERE due<=now()
+      AND (lease_until IS NULL OR lease_until<=now())
+      ORDER BY priority NULLS FIRST, id LIMIT 4`,
       [windowMinutes()]
     )
     if (!rows.length) return result
     await Promise.all(
       rows.map(async (row) => {
-        const { state } = await sync(db, String(row.id), fetchGames)
+        const { state } = row.history
+          ? await syncHistory(db, String(row.id), windowMinutes())
+          : await sync(db, String(row.id), fetchGames)
         result.checked++
         if (state === 'failed' || state === 'reconnect') result[state]++
       })
