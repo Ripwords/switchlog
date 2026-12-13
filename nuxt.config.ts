@@ -11,7 +11,11 @@ export default defineNuxtConfig({
       title: 'Switchlog · Nintendo Switch playtime',
       htmlAttrs: { lang: 'en' },
       meta: [{ name: 'robots', content: 'noindex,nofollow' }],
-      link: [{ rel: 'icon', href: '/mark.svg' }]
+      link: [
+        { rel: 'icon', href: '/favicon.ico', sizes: '16x16 32x32 48x48' },
+        { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml', sizes: 'any' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png', sizes: '180x180' }
+      ]
     }
   },
   icon: { clientBundle: { scan: true }, provider: 'none' },
