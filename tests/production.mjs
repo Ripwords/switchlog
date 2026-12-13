@@ -101,6 +101,7 @@ const call = async (url, cookie = '', body, extra = {}, method = body ? 'POST' :
   return {
     status: response.status,
     location: response.headers.location,
+    retryAfter: Number(response.headers['retry-after']),
     body: String(response.body),
     cookie: [response.headers['set-cookie']]
       .flat()
@@ -177,6 +178,7 @@ const link = await call('/api/nintendo/start', cookie, {})
 const url = new URL(JSON.parse(link.body).url)
 const callback =
   url.searchParams.get('redirect_uri') + '#session_token_code=mock&state=' + url.searchParams.get('state')
+let storeRequests = 0
 globalThis.fetch = async (url, options) => {
   if (String(url) === 'https://api.resend.com/emails') return delivery(url, options)
   if (String(url).endsWith('/api/session_token'))
@@ -189,13 +191,14 @@ globalThis.fetch = async (url, options) => {
       mii: { id: 'testmii', etag: 'abc123', imageOrigin: 'cdn-mii.accounts.nintendo.com' },
       email: 'private@nintendo.example'
     })
-  if (String(url).endsWith('/play_histories'))
+  if (String(url).endsWith('/play_histories')) {
+    storeRequests++
     return Response.json({
       playHistories: [
         {
           titleId: '1',
           titleName: 'Confidential library',
-          totalPlayedMinutes: 34,
+          totalPlayedMinutes: 33 + storeRequests,
           platform: 'Nintendo Switch'
         },
         ...Array.from({ length: 100 }, (_, index) => ({
@@ -209,6 +212,7 @@ globalThis.fetch = async (url, options) => {
         { playedDate: '2026-01-01', dailyPlayHistories: [{ titleId: '1', totalPlayedMinutes: 30 }] }
       ]
     })
+  }
   throw Error('unexpected fetch')
 }
 const linked = await call('/api/nintendo/finish', cookie + '; ' + link.cookie, { callback, consent: true })
@@ -248,6 +252,32 @@ assert.deepEqual(january.activity, [
   { gameId: 'Switch/1', date: '2026-01-01', title: 'Confidential library', minutes: 30 }
 ])
 assert.deepEqual(JSON.parse((await call('/api/calendar?month=2025-12', cookie)).body).activity, [])
+const syncPath = '/api/library/sync'
+assert.equal((await call(syncPath, '', {})).status, 401)
+assert.equal((await call(syncPath, cookie, {}, { 'sec-fetch-site': 'cross-site' })).status, 403)
+assert.equal((await call(syncPath, cookie, {}, { 'x-switchlog': '0' })).status, 403)
+assert.equal(storeRequests, 1)
+assert.equal(snapshot.manualRetryAfter, 0)
+assert.match(page, /aria-label="Sync now"/)
+snapshotQueries = 0
+const manual = await call(syncPath, cookie, {})
+assert.equal(manual.status, 200)
+assert.equal(snapshotQueries, 3)
+assert.equal(storeRequests, 2)
+assert.doesNotMatch(manual.body, /secret-nintendo-one|private@nintendo.example/)
+const fresh = JSON.parse(manual.body)
+assert.equal(fresh.games[0].minutes, 35)
+assert.ok(fresh.manualRetryAfter > 0 && fresh.manualRetryAfter <= 60)
+snapshotQueries = 0
+const limited = await call(syncPath, cookie, {})
+assert.equal(limited.status, 429)
+assert.equal(snapshotQueries, 1)
+assert.ok(limited.retryAfter > 0 && limited.retryAfter <= 60)
+assert.equal(JSON.parse(limited.body).data.retryAfter, limited.retryAfter)
+const reloaded = JSON.parse((await call('/api/library', cookie)).body)
+assert.equal(reloaded.synced, fresh.synced)
+assert.ok(reloaded.manualRetryAfter > 0)
+assert.equal(storeRequests, 2)
 const archivePath = '/api/calendar/import'
 const record = {
   date: '2025-12-01',
@@ -278,6 +308,8 @@ assert.deepEqual(
 )
 assert.deepEqual(JSON.parse((await call('/api/calendar?month=2025-12', cookie)).body).activity, [record])
 const other = await signUp('Bob')
+assert.equal(JSON.parse((await call(syncPath, other, { player: 'Alice' })).body).state, 'unlinked')
+assert.equal(storeRequests, 2)
 assert.doesNotMatch(
   (await call('/api/library?player=Alice', other)).body,
   /Confidential library|AliceSwitch|testmii/
@@ -301,6 +333,7 @@ const appId = '0100ABCDEF123456'
 const profile = { playerId: 'private-player-id', nickname: 'River' }
 const deviceId = 'private-device-id'
 const monthRequests = []
+let dailyRequests = 0
 const report = (month) => ({
   players: [
     {
@@ -337,7 +370,8 @@ globalThis.fetch = async (url, opts) => {
   if (target.pathname.endsWith('/fetchOwnedDevices'))
     return Response.json({ ownedDevices: [{ label: 'Portable', deviceId, serial: 'confidential-serial' }] })
   assert.equal(target.searchParams.get('deviceId'), deviceId)
-  if (target.pathname.endsWith('/fetchDailySummaries'))
+  if (target.pathname.endsWith('/fetchDailySummaries')) {
+    dailyRequests++
     return Response.json({
       dailySummaries: [
         {
@@ -351,6 +385,7 @@ globalThis.fetch = async (url, opts) => {
         }
       ]
     })
+  }
   if (target.pathname.endsWith('/fetchLatestMonthlySummary'))
     return Response.json({
       available: [9, 10, 11, 12].map((month) => ({ year: 2025, month })),
@@ -403,6 +438,20 @@ const current = await call('/api/library', cookie)
 assert.doesNotMatch(current.body, /extended-secret|private-player-id|private-device-id|confidential-serial/)
 assert.equal(JSON.parse(current.body).extended.months, 4)
 assert.equal(JSON.parse(current.body).extended.state, 'ready')
+// Both connections are fresh. One explicit sync updates both without re-fetching completed months.
+await db.exec("UPDATE players SET manual_after=now()-interval '1 second'")
+const beforeReports = dailyRequests
+snapshotQueries = 0
+const combined = await call(syncPath, cookie, {})
+assert.equal(combined.status, 200)
+assert.equal(snapshotQueries, 4)
+assert.equal(storeRequests, 3)
+assert.equal(dailyRequests, beforeReports + 1)
+assert.equal(JSON.parse(combined.body).extended.state, 'ready')
+assert.doesNotMatch(combined.body, /extended-secret|private-player-id|private-device-id|secret-nintendo-one/)
+assert.equal(monthRequests.length, 4)
+assert.equal((await call(syncPath, cookie, {})).status, 429)
+assert.equal(dailyRequests, beforeReports + 1)
 assert.deepEqual(
   JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body).activity,
   january.activity

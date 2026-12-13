@@ -39,4 +39,5 @@ export interface Library {
   updated: string | null
   state: 'ready' | 'demo' | 'syncing' | 'failed' | 'unconfigured' | 'reconnect' | 'guest' | 'unlinked'
   windowMinutes: number
+  manualRetryAfter?: number
 }

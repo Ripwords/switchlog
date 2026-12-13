@@ -14,18 +14,7 @@ const index = ref(-1)
 const message = ref('')
 const step = ref<'idle' | 'start' | 'authorize' | 'device' | 'profile'>('idle')
 const target = ref('')
-const remaining = ref(0)
-let countdown: ReturnType<typeof setInterval> | undefined
-function startCooldown(seconds: number) {
-  clearInterval(countdown)
-  const deadline = Date.now() + seconds * 1000
-  remaining.value = seconds
-  countdown = setInterval(() => {
-    remaining.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
-    if (!remaining.value) clearInterval(countdown)
-  }, 250)
-}
-onUnmounted(() => clearInterval(countdown))
+const { remaining, startCooldown } = useCooldown()
 watch([target, () => props.connection?.state], () => {
   message.value = ''
 })

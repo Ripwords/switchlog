@@ -7,6 +7,7 @@ import {
   initialize,
   sync,
   linkPlayer,
+  manualSync,
   scheduled,
   historyFor,
   pooledUrl
@@ -256,4 +257,47 @@ test('a replaced lease discards both stale games and daily records', async (t) =
   assert.deepEqual(await historyFor(db, '1'), [])
   const current = await sync(db, '1', async (key) => sample(key))
   assert.equal(current.games[0]?.title, 'replacement')
+})
+
+test('manual pulls bypass the visit window, share leases and rate limit each player independently', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  await linkPlayer(db, '2', 'bob', 'private-two')
+  let pulls = 0
+  const source = async () => sample('Lake', ++pulls * 10)
+  await sync(db, '1', source)
+  const results = await Promise.all(Array.from({ length: 7 }, () => manualSync(db, '1', source)))
+  assert.equal(pulls, 2)
+  assert.equal(
+    results.filter((result) => 'retryAfter' in result && result.retryAfter > 0 && result.retryAfter <= 60)
+      .length,
+    6
+  )
+  const refreshed = await sync(db, '1', source)
+  assert.equal(refreshed.games[0]?.minutes, 20)
+  assert.equal(refreshed.activity?.[0]?.minutes, 20)
+  assert.ok(refreshed.manualRetryAfter! > 0)
+  assert.equal(pulls, 2)
+  await manualSync(db, '2', source)
+  assert.equal(pulls, 3)
+  assert.equal((await scheduled(db, source)).checked, 0)
+  await db.exec(
+    "UPDATE players SET manual_after=now()-interval '1 second',lease_until=now()+interval '1 minute' WHERE id='1'"
+  )
+  const busy = await manualSync(db, '1', source)
+  assert.ok('state' in busy && busy.state === 'syncing')
+  assert.equal(pulls, 3)
+  await db.exec("UPDATE players SET lease_until=null WHERE id='1'")
+  const failed = await manualSync(db, '1', async () => {
+    throw Error('offline')
+  })
+  assert.ok('state' in failed && failed.state === 'failed')
+  assert.equal(failed.games[0]?.minutes, 20)
+  assert.ok('retryAfter' in (await manualSync(db, '1', source)))
+  await db.exec("UPDATE players SET manual_after=now()-interval '1 second' WHERE id='1'")
+  const recovered = await manualSync(db, '1', source)
+  assert.ok('state' in recovered && recovered.state === 'ready')
+  assert.equal(recovered.games[0]?.minutes, 40)
+  assert.equal((await sync(db, '1', source)).manualRetryAfter! > 0, true)
+  assert.equal(pulls, 4)
 })

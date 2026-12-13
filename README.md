@@ -59,6 +59,8 @@ bun run dev
 
 Switchlog reads play activity directly from Nintendo. The standard connection works without Parental Controls. A visit checks for new data when your last successful sync is at least six hours old by default. Vercel Cron also checks once a day.
 
+Select **Sync now** (the refresh icon in the header) to fetch the latest playtime and any connected Extended History immediately. You can sync manually once per minute across all your devices. Nintendo may still be processing your most recent play session.
+
 ### Optional Extended History
 
 Open **Calendar → Extended History** to look for older days. Your console must be [paired with Nintendo Switch Parental Controls](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/). You can leave the playtime limit set to **No Limit**.

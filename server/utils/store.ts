@@ -55,6 +55,7 @@ export async function initialize(db: Database) {
     reconnect boolean NOT NULL DEFAULT false
   )`)
   await db.query('ALTER TABLE players ADD COLUMN IF NOT EXISTS profile jsonb')
+  await db.query('ALTER TABLE players ADD COLUMN IF NOT EXISTS manual_after timestamptz')
   await db.query(`CREATE TABLE IF NOT EXISTS play_days (
     player text NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     played date NOT NULL, activity jsonb NOT NULL, PRIMARY KEY (player, played)
@@ -157,7 +158,55 @@ async function saveStores(db: Database, lease: string, results: Awaited<ReturnTy
   )
 }
 
-export async function sync(db: Database, id: string, fetchGames = pull): Promise<Library> {
+export function sync(db: Database, id: string, fetchGames = pull) {
+  return loadLibrary(db, id, fetchGames)
+}
+
+// A manual request reserves its own minute and the same leases used by
+// visits and cron. Only the winning Store claim can start a report pull.
+export async function manualSync(
+  db: Database,
+  id: string,
+  fetchGames = pull
+): Promise<Library | { retryAfter: number }> {
+  const lease = randomUUID()
+  const { rows } = await db.query(
+    `WITH target AS (
+      SELECT id, manual_after, lease_until, reconnect FROM players WHERE id=$1 FOR UPDATE
+    ), store_job AS (
+      UPDATE players p SET lease=$2, lease_until=now()+interval '60 seconds',
+        manual_after=now()+interval '60 seconds'
+      FROM target t WHERE p.id=t.id AND NOT t.reconnect
+        AND (t.lease_until IS NULL OR t.lease_until<=now())
+        AND (t.manual_after IS NULL OR t.manual_after<=now())
+      RETURNING p.id,p.credential
+    ), history_job AS (
+      UPDATE extended_history h SET lease=$2, lease_until=now()+interval '60 seconds'
+      FROM store_job s WHERE h.player=s.id AND h.state!='reconnect'
+        AND (h.lease_until IS NULL OR h.lease_until<=now())
+      RETURNING h.credential,h.completed
+    )
+    SELECT s.credential,h.credential AS history,h.completed,
+      ceil(extract(epoch FROM t.manual_after-now()))::int AS wait_seconds
+    FROM target t LEFT JOIN store_job s ON true LEFT JOIN history_job h ON true`,
+    [id, lease]
+  )
+  const job = rows[0]
+  if (job?.credential) {
+    const [store, history] = await Promise.all([
+      fetchStore(id, String(job.credential), fetchGames),
+      job.history ? fetchHistory(id, String(job.history), job.completed as string[]) : undefined
+    ])
+    await saveStores(db, lease, [store])
+    if (history) await saveHistories(db, lease, windowMinutes(), [history])
+  } else if (Number(job?.wait_seconds) > 0) {
+    return { retryAfter: Number(job!.wait_seconds) }
+  }
+  // Read without triggering a second pull, even on failure or disconnect.
+  return loadLibrary(db, id)
+}
+
+async function loadLibrary(db: Database, id: string, fetchGames?: typeof pull): Promise<Library> {
   const minutes = windowMinutes()
   // Return either the work claim or the dashboard. A due visit skips loading
   // the old games and activity, and the final read cannot claim another pull.
@@ -173,6 +222,7 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
       )
       SELECT c.credential, CASE WHEN c.credential IS NULL THEN games END AS games,
         synced, updated, reconnect, profile,
+        greatest(0,ceil(extract(epoch FROM manual_after-now())))::int AS wait_seconds,
         CASE WHEN c.credential IS NULL THEN ${firstDay} END AS first,
         CASE WHEN c.credential IS NULL THEN (
           SELECT json_agg(activity ORDER BY played DESC) FROM (${recentDays}) recent
@@ -190,8 +240,8 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
     return rows[0]
   }
   const lease = randomUUID()
-  let row = await current(lease)
-  if (row?.credential) {
+  let row = await current(fetchGames ? lease : null)
+  if (fetchGames && row?.credential) {
     const result = await fetchStore(id, String(row.credential), fetchGames)
     await saveStores(db, lease, [result])
     row = await current(null)
@@ -208,6 +258,7 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
     synced: row.synced ? new Date(String(row.synced)).toISOString() : null,
     updated: row.updated ? new Date(String(row.updated)).toISOString() : null,
     windowMinutes: minutes,
+    manualRetryAfter: Number(row.wait_seconds),
     state: row.reconnect ? 'reconnect' : row.busy ? 'syncing' : row.failed ? 'failed' : 'ready'
   }
 }

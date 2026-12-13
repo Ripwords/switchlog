@@ -14,11 +14,15 @@ export async function viewer(event: H3Event) {
   return session?.user ?? null
 }
 
-export async function requirePlayer(event: H3Event) {
+export async function requireViewer(event: H3Event) {
   if (getHeader(event, 'x-switchlog') !== '1' || getHeader(event, 'sec-fetch-site') === 'cross-site') {
     throw createError({ statusCode: 403 })
   }
   const user = await viewer(event)
   if (!user) throw createError({ statusCode: 401 })
-  return user.id
+  return user
+}
+
+export async function requirePlayer(event: H3Event) {
+  return (await requireViewer(event)).id
 }

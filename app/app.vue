@@ -10,9 +10,18 @@ useHead(() => ({
 
 const group = shallowRef<Breakdown | null>(null)
 const { data, error, refresh, status } = await useFetch('/api/library', { retry: 0 })
+const { remaining, startCooldown } = useCooldown(data.value?.manualRetryAfter)
+const manualPending = ref(false)
+const syncing = computed(() => manualPending.value || data.value?.state === 'syncing')
+const syncTitle = computed(() => {
+  if (syncing.value) return 'Syncing with Nintendo…'
+  if (remaining.value) return 'Sync again in ' + remaining.value + 's'
+  return 'Sync now'
+})
 const calendarPages = shallowRef(createCalendarPages(data.value))
 watch(data, (library) => {
   calendarPages.value = createCalendarPages(library)
+  startCooldown(library?.manualRetryAfter ?? 0)
 })
 const games = computed(() => data.value?.games || [])
 const entry = computed(() => ['guest', 'unlinked', 'reconnect'].includes(data.value?.state || ''))
@@ -66,7 +75,7 @@ function date(value: string | null) {
 const message = computed(() => {
   switch (data.value?.state) {
     case 'failed':
-      return 'Nintendo refresh failed. Visits can retry after 15 minutes.'
+      return 'Nintendo sync failed. Automatic retries resume after 15 minutes.'
     case 'syncing':
       return 'Checking Nintendo for new playtime…'
     default:
@@ -75,22 +84,52 @@ const message = computed(() => {
 })
 const lastSync = computed(() => {
   if (data.value?.state === 'demo') return 'Sample library'
+  if (syncing.value) return 'Syncing…'
   if (status.value === 'pending') return 'Checking…'
-  if (!data.value?.synced) return data.value?.state === 'syncing' ? 'Syncing…' : 'No successful sync yet'
+  if (!data.value?.synced) return 'No successful sync yet'
   return 'Synced ' + timestamp.format(new Date(data.value.synced)) + ' MYT'
 })
 const toast = useToast()
-async function check() {
-  const before = data.value?.synced
-  await refresh({ dedupe: 'defer' })
-  const interval = data.value?.windowMinutes ?? 360
-  const windowLabel = interval % 60 ? interval + ' minutes' : interval / 60 + ' hours'
-  if (data.value?.state === 'ready' && !error.value)
-    toast.add({
-      title: before === data.value?.synced ? 'Library is up to date' : 'Playtimes updated',
-      description: 'Visits refresh Nintendo playtime after ' + windowLabel + '.',
-      icon: 'i-lucide-circle-check'
+async function syncNow() {
+  if (syncing.value || remaining.value || status.value === 'pending') return
+  manualPending.value = true
+  try {
+    const library = await $fetch('/api/library/sync', {
+      method: 'POST',
+      headers: { 'x-switchlog': '1' },
+      retry: 0
     })
+    data.value = library
+    if (library.state === 'ready') {
+      const history = library.extended?.state
+      const description =
+        history === 'failed'
+          ? 'Extended History could not refresh.'
+          : history === 'reconnect'
+            ? 'Reconnect Extended History to update your reports.'
+            : history === 'syncing' || history === 'pending'
+              ? 'Extended History is still updating.'
+              : undefined
+      toast.add({ title: 'Synced with Nintendo', description, icon: 'i-lucide-circle-check' })
+    }
+  } catch (error) {
+    const response = (error as { response?: Response }).response
+    if (response?.status === 429) {
+      const wait = Number(response.headers.get('retry-after')) || 60
+      startCooldown(wait)
+      toast.add({ title: 'Sync again in ' + wait + 's' })
+    } else if (response?.status === 401) {
+      await refresh()
+    } else {
+      toast.add({
+        title: 'Couldn’t sync with Nintendo',
+        description: 'Please try again shortly.',
+        color: 'error'
+      })
+    }
+  } finally {
+    manualPending.value = false
+  }
 }
 let checkingReports = false
 async function refreshReports() {
@@ -100,7 +139,7 @@ async function refreshReports() {
     if (data.value?.extended?.state === 'pending') {
       await $fetch('/api/extended/sync', { method: 'POST', headers: { 'x-switchlog': '1' }, body: {} })
     }
-    await refresh({ dedupe: 'defer' })
+    if (!manualPending.value) await refresh({ dedupe: 'defer' })
   } catch {
     toast.add({ title: 'Extended History will retry on your next visit.' })
   } finally {
@@ -111,10 +150,10 @@ let timer: ReturnType<typeof setTimeout> | undefined
 onMounted(() => {
   // One timer covers both queues, even if Store and Extended History are busy together.
   watch(
-    [data, status],
-    ([library, request]) => {
+    [data, status, manualPending],
+    ([library, request, manual]) => {
       clearTimeout(timer)
-      if (request !== 'success') return
+      if (manual || request !== 'success') return
       const state = library?.extended?.state
       if (state === 'pending' || state === 'syncing' || library?.state === 'syncing')
         timer = setTimeout(refreshReports, state === 'pending' ? 500 : 3000)
@@ -136,12 +175,17 @@ onUnmounted(() => clearTimeout(timer))
           <span class="sync-label">{{ lastSync }}</span>
           <button
             v-if="data?.state !== 'demo'"
-            aria-label="Check for updates"
-            :title="lastSync"
-            :disabled="status === 'pending'"
-            @click="check"
+            :aria-label="syncTitle"
+            :title="syncTitle"
+            :disabled="syncing || remaining > 0 || status === 'pending'"
+            @click="syncNow"
           >
-            <UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': status === 'pending' }" />
+            <span v-if="remaining && !syncing" class="countdown">{{ remaining }}s</span>
+            <UIcon
+              v-else
+              name="i-lucide-refresh-cw"
+              :class="{ 'animate-spin': syncing || status === 'pending' }"
+            />
           </button>
         </div>
         <UColorModeButton class="theme-toggle" />

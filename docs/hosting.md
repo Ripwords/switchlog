@@ -48,13 +48,14 @@ Check that the email link returns to the expected origin and the first sign-in o
 
 | Trigger | Behaviour |
 | --- | --- |
+| Sync now | The header refresh button asks Nintendo for the current player's Store playtime and connected Extended History immediately. A manual request starts a 60-second cooldown across tabs and devices. Automatic pulls do not start this cooldown. |
 | Signed-in visit | Checks the current player’s last successful sync against the rolling window. An existing player missing profile data also gets a profile refresh. |
 | Daily cron | [Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs) calls `/api/cron` at 22:00 UTC, or 06:00 the next day in Malaysia. It processes up to four due jobs at a time and stops starting batches after 225 seconds of a 300-second function. |
 | Calendar navigation | Switchlog reuses complete months from Activity. A cache miss loads one month from `/api/calendar?month=YYYY-MM`. Changing months makes no request to Nintendo. |
 | Extended History | Visits and cron fetch up to three advertised months per batch. Once caught up, the normal rolling window applies. |
 | Check month | Requests one month directly, including months outside the advertised list. Each player can check six in quick succession, with one more available every ten seconds. |
 
-A database lease prevents overlapping refreshes for the same player and connection. The server releases database connections while waiting for Nintendo. A successful Store refresh writes the library and daily records atomically. Repeated dates update in place. A transient failure keeps the previous snapshot and delays automatic retries by 15 minutes. Profile lookup failures preserve the saved avatar and nickname.
+A database lease prevents overlapping refreshes for the same player and connection. The server releases database connections while waiting for Nintendo. A successful Store refresh writes the library and daily records atomically. Repeated dates update in place. A transient failure keeps the previous snapshot and delays automatic retries by 15 minutes. A manual retry is available after the manual cooldown. Profile lookup failures preserve the saved avatar and nickname.
 
 ### Query performance
 
