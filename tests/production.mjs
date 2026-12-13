@@ -147,6 +147,7 @@ for (const cookies of ['', 'analytics=unrelated']) {
   const guest = await call('/', cookies)
   assert.equal(guest.status, 200)
   assert.match(guest.body, /Sign in to Switchlog/)
+  assert.doesNotMatch(guest.body, /class="pull-sync"/)
   assert.match(guest.body, /not affiliated with, sponsored by, or\s+endorsed by Nintendo/)
   assert.match(guest.body, /switchlog-theme/)
   assert.match(guest.body, /theme-toggle/)
@@ -173,7 +174,9 @@ for (const path of ['sign-in/email', 'sign-up/email']) {
   assert.equal((await call('/api/auth/' + path, '', {})).status, 404)
 }
 const cookie = await signUp('Alice')
-assert.match((await call('/', cookie)).body, /Link your Nintendo Account/)
+const unlinkedPage = (await call('/', cookie)).body
+assert.match(unlinkedPage, /Link your Nintendo Account/)
+assert.doesNotMatch(unlinkedPage, /class="pull-sync"/)
 const link = await call('/api/nintendo/start', cookie, {})
 const url = new URL(JSON.parse(link.body).url)
 const callback =
@@ -220,6 +223,7 @@ const linked = await call('/api/nintendo/finish', cookie + '; ' + link.cookie, {
 assert.equal(linked.status, 200)
 snapshotQueries = 0
 const page = (await call('/', cookie)).body
+assert.match(page, /class="pull-sync"[^>]*role="status"/)
 assert.equal(snapshotQueries, 3, 'claim, save and read the first dashboard')
 // After the initial Nintendo sync, an ordinary dashboard read needs a single snapshot query.
 snapshotQueries = 0

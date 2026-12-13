@@ -13,6 +13,7 @@ const { data, error, refresh, status } = await useFetch('/api/library', { retry:
 const { remaining, startCooldown } = useCooldown(data.value?.manualRetryAfter)
 const manualPending = ref(false)
 const syncing = computed(() => manualPending.value || data.value?.state === 'syncing')
+const syncBusy = computed(() => syncing.value || status.value === 'pending')
 const syncTitle = computed(() => {
   if (syncing.value) return 'Syncing with Nintendo…'
   if (remaining.value) return 'Sync again in ' + remaining.value + 's'
@@ -91,7 +92,7 @@ const lastSync = computed(() => {
 })
 const toast = useToast()
 async function syncNow() {
-  if (syncing.value || remaining.value || status.value === 'pending') return
+  if (syncBusy.value || remaining.value) return
   manualPending.value = true
   try {
     const library = await $fetch('/api/library/sync', {
@@ -167,6 +168,12 @@ onUnmounted(() => clearTimeout(timer))
 <template>
   <UApp>
     <VitePwaManifest />
+    <PullToSync
+      v-if="!entry && !unavailable && data?.state !== 'demo'"
+      :busy="syncBusy"
+      :remaining="remaining"
+      :sync="syncNow"
+    />
     <header class="mast">
       <div class="wrap mast-inner">
         <a class="brand" href="/"><img src="/mark.svg" alt="" width="34" height="34" />Switchlog</a>
@@ -177,15 +184,11 @@ onUnmounted(() => clearTimeout(timer))
             v-if="data?.state !== 'demo'"
             :aria-label="syncTitle"
             :title="syncTitle"
-            :disabled="syncing || remaining > 0 || status === 'pending'"
+            :disabled="syncBusy || remaining > 0"
             @click="syncNow"
           >
             <span v-if="remaining && !syncing" class="countdown">{{ remaining }}s</span>
-            <UIcon
-              v-else
-              name="i-lucide-refresh-cw"
-              :class="{ 'animate-spin': syncing || status === 'pending' }"
-            />
+            <UIcon v-else name="i-lucide-refresh-cw" :class="{ 'animate-spin': syncBusy }" />
           </button>
         </div>
         <UColorModeButton class="theme-toggle" />
