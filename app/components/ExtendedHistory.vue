@@ -14,6 +14,21 @@ const index = ref(-1)
 const message = ref('')
 const step = ref<'idle' | 'start' | 'authorize' | 'device' | 'profile'>('idle')
 const target = ref('')
+const remaining = ref(0)
+let countdown: ReturnType<typeof setInterval> | undefined
+function startCooldown(seconds: number) {
+  clearInterval(countdown)
+  const deadline = Date.now() + seconds * 1000
+  remaining.value = seconds
+  countdown = setInterval(() => {
+    remaining.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+    if (!remaining.value) clearInterval(countdown)
+  }, 250)
+}
+onUnmounted(() => clearInterval(countdown))
+watch([target, () => props.connection?.state], () => {
+  message.value = ''
+})
 const selectedDevice = ref('')
 const summary = computed(() => {
   switch (props.connection?.state) {
@@ -73,7 +88,7 @@ async function next(action: string = step.value) {
   }
 }
 async function checkMonth() {
-  if (busy.value || !target.value) return
+  if (busy.value || remaining.value || !target.value) return
   busy.value = true
   message.value = ''
   try {
@@ -82,9 +97,15 @@ async function checkMonth() {
       headers,
       body: { month: target.value }
     })
-    if (result.state === 'busy')
-      message.value = 'Another request is in progress. Wait a few seconds and try again.'
-    else if (result.state !== 'ready') {
+    if (result.state === 'limited' && 'retryAfter' in result) {
+      startCooldown(result.retryAfter)
+    } else if (result.state === 'busy') {
+      message.value = 'A sync was already running. Please check this month again.'
+      emit('changed', null)
+    } else if (result.state === 'reconnect' || result.state === 'disconnected') {
+      message.value = 'Connect Extended History again to check this month.'
+      emit('changed', null)
+    } else if (result.state !== 'ready') {
       message.value = 'Nintendo couldn’t provide this report. Try again later.'
       emit('changed', null)
     } else if (!result.found)
@@ -108,7 +129,10 @@ async function checkMonth() {
     </summary>
     <template v-if="step === 'idle'">
       <template v-if="!connection || connection.state === 'reconnect'">
-        <p>Use a console paired with Nintendo Switch Parental Controls to fill gaps in your calendar.</p>
+        <p>
+          Pair your console with Nintendo Switch Parental Controls to fill gaps in your calendar. You can
+          leave the playtime limit set to No Limit.
+        </p>
         <button class="control" :disabled="busy" @click="begin">
           {{ connection ? 'Reconnect' : 'Connect Parental Controls' }}
         </button>
@@ -128,7 +152,10 @@ async function checkMonth() {
               required
               :disabled="busy"
           /></label>
-          <button class="control" :disabled="busy">{{ busy ? 'Checking…' : 'Check month' }}</button>
+          <button class="control" :disabled="busy || remaining > 0">
+            {{ busy ? 'Checking…' : remaining ? 'Try again in ' + remaining + 's' : 'Check month' }}
+          </button>
+          <p v-if="remaining" role="status">You’ve reached the limit for consecutive month checks.</p>
         </form>
       </template>
       <p v-else-if="connection.state === 'failed'">

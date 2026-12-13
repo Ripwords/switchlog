@@ -62,7 +62,7 @@ export async function reportClient(session: string, request = fetch) {
       }
     })
     if ([401, 403].includes(response.status)) throw new SignInRequired()
-    if (route === 'monthly' && response.status === 404) return { summary: null } as Json
+    if (route === 'monthly' && [204, 404].includes(response.status)) return { summary: null } as Json
     if (!response.ok) throw Error('Nintendo report unavailable')
     return object(await response.json())
   }

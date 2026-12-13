@@ -43,15 +43,33 @@ export async function syncHistory(
   request = fetch
 ) {
   const lease = randomUUID()
+  // Allow six consecutive checks, replenishing one every ten seconds.
+  // Reserve capacity atomically with the lease, including across serverless instances.
+  const burstWindow = '50 seconds'
   const { rows } = await db.query(
     `UPDATE extended_history SET lease=$2,lease_until=now()+interval '60 seconds',
-      manual_after=CASE WHEN $3 THEN now()+interval '10 seconds' ELSE manual_after END
+      manual_after=CASE WHEN $3 THEN GREATEST(now(),manual_after)+interval '10 seconds' ELSE manual_after END
     WHERE player=$1 AND state!='reconnect' AND (lease_until IS NULL OR lease_until<=now())
-      AND (CASE WHEN $3 THEN (manual_after IS NULL OR manual_after<=now()) ELSE due<=now() END)
+      AND (CASE WHEN $3 THEN (manual_after IS NULL OR manual_after<=now()+$4::interval) ELSE due<=now() END)
     RETURNING credential,completed`,
-    [id, lease, !!month]
+    [id, lease, !!month, burstWindow]
   )
-  if (!rows.length) return { state: 'busy', saved: 0, found: false }
+  if (!rows.length) {
+    const {
+      rows: [history]
+    } = await db.query(
+      `SELECT state, lease_until>now() AS active,
+        ceil(extract(epoch FROM manual_after-now()-$2::interval))::int AS wait_seconds
+        FROM extended_history WHERE player=$1`,
+      [id, burstWindow]
+    )
+    const empty = { saved: 0, found: false }
+    if (!history) return { ...empty, state: 'disconnected' }
+    if (history.state === 'reconnect') return { ...empty, state: 'reconnect' }
+    if (history.active) return { ...empty, state: 'busy' }
+    if (!month) return { ...empty, state: 'not_due' }
+    return { ...empty, state: 'limited', retryAfter: Math.max(1, Number(history.wait_seconds)) }
+  }
   try {
     const { session, device, profile } = JSON.parse(
       unseal(String(rows[0]!.credential), 'history:' + id)

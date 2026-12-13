@@ -290,6 +290,7 @@ globalThis.fetch = async (url, opts) => {
   if (target.pathname.endsWith('/fetchMonthlySummary')) {
     const month = target.searchParams.get('year') + '-' + target.searchParams.get('month')
     monthRequests.push(month)
+    if (month === '2025-05') return Response.json({ summary: null })
     return Response.json({ summary: report(month) })
   }
   throw Error('Unexpected parental request')
@@ -339,6 +340,11 @@ const september = JSON.parse((await call('/api/calendar?month=2025-09', cookie))
 assert.equal(september.activity.length, 1)
 assert.equal(september.activity[0].minutes, 25)
 assert.equal((await call(reportUrl, cookie, { month: '2025-13' })).status, 400)
+assert.deepEqual(JSON.parse((await call(reportUrl, cookie, { month: '2025-05' })).body), {
+  state: 'ready',
+  saved: 0,
+  found: false
+})
 assert.equal(JSON.parse((await call(reportUrl, cookie, { month: '2025-08' })).body).found, true)
 assert.doesNotMatch((await call('/api/history', other)).body, /Archive game/)
 await call(archivePath, cookie, undefined, { 'x-switchlog': '1' }, 'DELETE')
