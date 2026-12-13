@@ -93,18 +93,16 @@ export async function syncHistory(
     if (!month) return { ...empty, state: 'not_due' }
     return { ...empty, state: 'limited', retryAfter: Math.max(1, Number(history.wait_seconds)) }
   }
-  const result = await fetchHistory(
-    id,
-    String(history.credential),
-    history.progress as HistoryProgress,
+  const result = await fetchHistory(id, String(history.credential), history.progress as HistoryProgress, {
     month,
     request
-  )
+  })
   const saved = await saveHistories(db, lease, minutes, [result], !!month)
   return { state: result.state, saved, found: result.found }
 }
 
-function reportMonths(listed: string[], progress: HistoryProgress, current: string) {
+function reportBatch(listed: string[], progress: HistoryProgress, current: string, recorded?: string[]) {
+  const limit = 3
   const known = [...listed, ...progress.completed].filter((m) => m < current)
   if (progress.firstPlayed) {
     const first = calendarDate(Date.parse(progress.firstPlayed)).slice(0, 7)
@@ -113,25 +111,41 @@ function reportMonths(listed: string[], progress: HistoryProgress, current: stri
   known.sort()
   const oldest = known[0]
   const latest = known.at(-1)
-  if (!oldest || !latest) return []
 
   // Nintendo can serve reports omitted from the catalog. Check listed reports first,
   // then fill gaps back to the earliest known play, skipping previously empty lookups.
   const candidates = new Set(listed)
   const empty = new Set(progress.unlisted)
-  for (let m = latest; m >= oldest && m >= '2017-03'; m = monthOffset(m, -1)) {
-    if (!empty.has(m)) candidates.add(m)
+  if (oldest && latest) {
+    for (let m = latest; m >= oldest && m >= '2017-03'; m = monthOffset(m, -1)) {
+      if (!empty.has(m)) candidates.add(m)
+    }
   }
   for (const m of progress.completed) candidates.delete(m)
-  return [...candidates].filter((m) => m >= '2017-03' && m < current)
+  const eligible = (m: string) => m >= '2017-03' && m < current
+  const todo = [...candidates].filter(eligible)
+  const batch = todo.slice(0, limit)
+
+  // Explicit refreshes alternate between unlisted gaps and checked reports with
+  // no saved days. Retrying blanks must never trigger another automatic batch.
+  if (recorded && batch.length < limit) {
+    const skip = new Set([...recorded, ...batch])
+    const blank = (m: string) => eligible(m) && !skip.has(m)
+    const gaps = progress.unlisted.filter(blank)
+    const checked = progress.completed.filter(blank)
+    while (batch.length < limit && (gaps.length || checked.length)) {
+      if (gaps.length) batch.push(gaps.shift()!)
+      if (checked.length && batch.length < limit) batch.push(checked.shift()!)
+    }
+  }
+  return { batch, pending: todo.length > limit }
 }
 
 export async function fetchHistory(
   id: string,
   credential: string,
   progress: HistoryProgress,
-  month?: string,
-  request = fetch
+  { month, request = fetch, recorded }: { month?: string; request?: typeof fetch; recorded?: string[] } = {}
 ) {
   try {
     const { session, device, profile } = JSON.parse(unseal(credential, 'history:' + id)) as Connection
@@ -151,22 +165,21 @@ export async function fetchHistory(
       days = recentDays(daily, profile)
       const date = calendarDate()
       today = todayGames(daily, profile, date, days)
-      const todo = reportMonths(catalog.months, progress, date.slice(0, 7))
-      // Bound each invocation. Persist the cursor with the dates so another visit or cron can resume.
-      const batch = todo.slice(0, 3)
-      for (const value of batch) {
+      const plan = reportBatch(catalog.months, progress, date.slice(0, 7), recorded)
+      pending = plan.pending
+      for (const value of plan.batch) {
         const report = await api.monthly(device, value)
+        const listed = catalog.months.includes(value)
+        if (!report && listed && !done.has(value)) throw Error('Listed report unavailable')
         const records = report && monthlyDays(report, profile, value)
-        if (!catalog.months.includes(value) && (!records || !Object.keys(records).length)) {
-          unlisted.add(value)
-          continue
-        }
-        if (!records) throw Error('Listed report unavailable')
-        Object.assign(days, records)
+        if (records) Object.assign(days, records)
+        // Move empty results to the back so the next pull reaches other gaps.
+        const checked = listed || done.has(value) || (records && Object.keys(records).length)
         unlisted.delete(value)
-        done.add(value)
+        done.delete(value)
+        if (checked) done.add(value)
+        else unlisted.add(value)
       }
-      pending = todo.length > batch.length
     }
     const state = pending ? 'pending' : 'ready'
     return { id, state, completed: [...done], unlisted: [...unlisted], days, today, found }

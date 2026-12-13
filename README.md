@@ -68,6 +68,8 @@ Switchlog reads play activity directly from Nintendo. The standard connection wo
 
 Select **Sync now** (the refresh icon in the header) to fetch the latest playtime and any connected Extended History immediately. On a touchscreen, pull down from the top of the dashboard and release when you see **Release to sync**. You can sync manually once per minute across all your devices. Nintendo may still be processing your most recent play session.
 
+With Extended History connected, pulling to sync or tapping **Sync now** checks up to three monthly reports. New reports and unchecked gaps come first. Any remaining slots retry previously empty months in rotation.
+
 ### Optional Extended History
 
 Open **Calendar → Extended History** to look for older days. Your console must be [paired with Nintendo Switch Parental Controls](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/). You can leave the playtime limit set to **No Limit**.

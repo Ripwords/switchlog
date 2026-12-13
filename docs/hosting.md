@@ -48,7 +48,7 @@ Check that the email link returns to the expected origin and the first sign-in o
 
 | Trigger | Behaviour |
 | --- | --- |
-| Sync now | The header refresh button asks Nintendo for the current player's Store playtime and connected Extended History immediately. A manual request starts a 60-second cooldown across tabs and devices. Automatic pulls do not start this cooldown. |
+| Sync now or pull-to-sync | Both refresh Store playtime and connected Extended History immediately. After checking new reports and gaps, any spare slots in the three-month batch retry previously checked months with no saved days, in rotation. A manual request starts a 60-second cooldown across tabs and devices. Automatic pulls do not start this cooldown. |
 | Signed-in visit | Checks the current player’s last successful sync against the rolling window. An existing player missing profile data also gets a profile refresh. |
 | Daily cron | [Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs) calls `/api/cron` at 22:00 UTC, or 06:00 the next day in Malaysia. It processes up to four due jobs at a time and stops starting batches after 225 seconds of a 300-second function. |
 | Calendar navigation | Switchlog reuses complete months from Activity. A cache miss loads one month from `/api/calendar?month=YYYY-MM`. Changing months makes no request to Nintendo. |

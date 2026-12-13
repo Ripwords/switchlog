@@ -199,6 +199,11 @@ function intensity(minutes: number) {
   gap: 26px;
   font-variant-numeric: tabular-nums;
 }
+.play-calendar > section,
+.calendar-nav label,
+.calendar-nav select {
+  min-width: 0;
+}
 .calendar-nav,
 .calendar-nav label,
 .month-total,
@@ -218,6 +223,7 @@ h3 {
 }
 .calendar-nav label {
   position: relative;
+  overflow: clip;
   gap: 8px;
   margin-right: auto;
 }
@@ -232,6 +238,7 @@ h3 {
   position: absolute;
   inset: 0;
   width: 100%;
+  max-width: 100%;
   opacity: 0;
 }
 .calendar-nav button {

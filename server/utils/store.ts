@@ -221,9 +221,10 @@ export async function manualSync(
       UPDATE extended_history h SET lease=$2, lease_until=now()+interval '60 seconds'
       FROM store_job s WHERE h.player=s.id AND h.state!='reconnect'
         AND (h.lease_until IS NULL OR h.lease_until<=now())
-      RETURNING h.credential,${historyProgress}
+      RETURNING h.credential,${historyProgress},
+        ARRAY(SELECT DISTINCT left(played::text,7) FROM play_days WHERE player=h.player) AS recorded
     )
-    SELECT s.credential,h.credential AS history,h.progress,
+    SELECT s.credential,h.credential AS history,h.progress,h.recorded,
       ceil(extract(epoch FROM t.manual_after-now()))::int AS wait_seconds
     FROM target t LEFT JOIN store_job s ON true LEFT JOIN history_job h ON true`,
     [id, lease]
@@ -232,7 +233,11 @@ export async function manualSync(
   if (job?.credential) {
     const [store, history] = await Promise.all([
       fetchStore(id, String(job.credential), fetchGames),
-      job.history ? fetchHistory(id, String(job.history), job.progress as HistoryProgress) : undefined
+      job.history
+        ? fetchHistory(id, String(job.history), job.progress as HistoryProgress, {
+            recorded: job.recorded as string[]
+          })
+        : undefined
     ])
     await saveStores(db, lease, [store])
     if (history) await saveHistories(db, lease, windowMinutes(), [history])

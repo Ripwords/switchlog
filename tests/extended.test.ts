@@ -221,6 +221,48 @@ test('automatic history fills unlisted months and revisits empty gaps when liste
   assert.deepEqual(calls.slice(4), [empty])
 })
 
+test('pull-to-sync retries blank months in rotation without repeating recorded months', async (t) => {
+  process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
+  const db = new PGlite()
+  t.after(() => db.close())
+  await db.exec('CREATE TABLE "user" (id text PRIMARY KEY); INSERT INTO "user" VALUES (1)')
+  await initialize(db)
+  await linkPlayer(db, '1', 'na', 'store')
+  await connectHistory(db, '1', { session: 'private', device: 'console', profile: 'personal' })
+  await db.exec(`UPDATE extended_history SET state='ready', due=now()+interval '6 hours',
+    completed='["2025-12","2025-11"]', unlisted='["2025-10","2025-09","2025-08","2025-07"]'`)
+  const daily = { [day.date]: [{ date: day.date, title: 'Lake', minutes: 55 }] }
+  const store = async () => ({ games: [], daily, updated: null })
+  await sync(db, '1', store)
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/api/token')) return Response.json({ id_token: 'test', access_token: 'test' })
+    if (url.includes('fetchDailySummaries')) return Response.json({ dailySummaries: [] })
+    if (url.includes('fetchLatestMonthlySummary'))
+      return Response.json({ available: [{ year: 2025, month: 12 }, { year: 2025, month: 11 }] })
+    const month = new URL(url).searchParams.get('month')!
+    calls.push(month)
+    if (month !== '10') return Response.json({ summary: null })
+    const games = { [item.meta.applicationId]: { totalTime: 31 } }
+    const dailyStats = [{ date: '2025-10-02', games }]
+    return Response.json({ summary: { players: [{ profile, summary: { dailyStats } }] } })
+  })
+  const pull = () => manualSync(db, '1', store)
+  const result = await pull()
+  assert.ok('games' in result)
+  assert.equal(result.extended?.state, 'ready')
+  assert.deepEqual(result.activity?.map((record) => record.date), [day.date, '2025-10-02'])
+  assert.equal(calls.length, 3)
+  assert.ok(calls.includes('11'))
+  assert.ok('retryAfter' in (await pull()))
+  assert.equal(calls.length, 3)
+  await db.exec('UPDATE players SET manual_after=NULL')
+  await pull()
+  assert.equal(calls.length, 6)
+  assert.deepEqual(new Set(calls), new Set(['11', '10', '09', '08', '07']))
+  assert.ok(!calls.slice(3).includes('10'))
+})
+
 test('mixed cron batches save each source once and preserve Store precedence', async (t) => {
   process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
   const db = new PGlite()

@@ -106,6 +106,11 @@ button,
 select {
   cursor: pointer;
 }
+button,
+[role='button'],
+summary {
+  touch-action: manipulation;
+}
 button:focus-visible,
 a:focus-visible,
 .control:focus-within {
@@ -901,6 +906,13 @@ form [role='alert'] {
   overscroll-behavior: contain;
   padding-bottom: calc(20px + env(safe-area-inset-bottom));
 }
+/* The dialog's vertical scroll areas otherwise default to overflow-x: auto. */
+.calendar-panel [data-slot='header'],
+.calendar-panel [data-slot='body'] {
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+  touch-action: pan-y pinch-zoom;
+}
 .account .control {
   padding-block: 9px;
 }
@@ -930,7 +942,10 @@ form [role='alert'] {
     font-size: 21px;
   }
   .calendar-panel {
-    width: 100%;
+    inset: 0;
+    translate: none;
+    width: auto;
+    margin-inline: auto;
     max-height: 100dvh;
     height: 100dvh;
     border-radius: 0;
