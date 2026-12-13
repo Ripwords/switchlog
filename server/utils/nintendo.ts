@@ -1,3 +1,4 @@
+import { validDay } from '../../shared/calendar.ts'
 import type { Activity, Game, PlayerProfile } from '../../shared/library.ts'
 
 // Nintendo Account and Store Play Activity. Undocumented interface, see README.
@@ -67,7 +68,7 @@ export function parseHistory(payload: unknown) {
   if ('recentPlayHistories' in payload && Array.isArray(payload.recentPlayHistories)) {
     for (const day of payload.recentPlayHistories) {
       const date = day.playedDate
-      if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Array.isArray(day.dailyPlayHistories)) continue
+      if (!validDay(date) || !Array.isArray(day.dailyPlayHistories)) continue
       for (const row of day.dailyPlayHistories) {
         const source = row.platform || row.deviceType
         const system = platform(source)

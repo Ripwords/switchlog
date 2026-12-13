@@ -207,7 +207,9 @@ globalThis.fetch = async (url, options) => {
 }
 const linked = await call('/api/nintendo/finish', cookie + '; ' + link.cookie, { callback, consent: true })
 assert.equal(linked.status, 200)
+snapshotQueries = 0
 const page = (await call('/', cookie)).body
+assert.equal(snapshotQueries, 3, 'claim, save and read the first dashboard')
 // After the initial Nintendo sync, an ordinary dashboard read needs a single snapshot query.
 snapshotQueries = 0
 const snapshot = JSON.parse((await call('/api/library', cookie)).body)
@@ -245,9 +247,18 @@ const archive = { format: 'switchlog-calendar-v1', records: [record, { ...record
 assert.equal((await call(archivePath, '', archive)).status, 401)
 assert.equal((await call(archivePath, cookie, { summary: { players: [] } })).status, 400)
 assert.equal((await call(archivePath, cookie, archive, { 'sec-fetch-site': 'cross-site' })).status, 403)
+snapshotQueries = 0
 const imported = await call(archivePath, cookie, archive)
+assert.equal(snapshotQueries, 1)
 assert.equal(imported.status, 200)
 assert.deepEqual(JSON.parse(imported.body), { added: 1, first: '2025-12-01' })
+snapshotQueries = 0
+assert.deepEqual(JSON.parse((await call('/api/history?before=2026-01-01', cookie)).body), [record])
+assert.equal(snapshotQueries, 1)
+for (const before of ['2026-02-29', 'yesterday', '2026-01-01&before=2026-01-02']) {
+  assert.equal((await call('/api/history?before=' + before, cookie)).status, 400)
+}
+assert.equal(snapshotQueries, 1)
 assert.equal(JSON.parse((await call(archivePath, cookie, archive)).body).added, 0)
 assert.deepEqual(
   JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body).activity,
@@ -369,7 +380,9 @@ assert.doesNotMatch(
   /extended-secret|private-player-id|private-device-id/
 )
 assert.equal((await db.query('select * from history_setup')).rows.length, 0)
+snapshotQueries = 0
 const batch = await call(reportUrl, cookie, {})
+assert.equal(snapshotQueries, 2, 'one claim and one save for three months')
 assert.equal(JSON.parse(batch.body).state, 'pending')
 assert.deepEqual(monthRequests, ['2025-12', '2025-11', '2025-10'])
 assert.equal((await call('/api/cron', '', undefined, { authorization: 'Bearer testing' })).status, 200)

@@ -10,6 +10,7 @@ function instance() {
     baseURL: process.env.BETTER_AUTH_URL || (domain ? 'https://' + domain : 'http://localhost:3000'),
     secret: process.env.BETTER_AUTH_SECRET,
     database: database(),
+    advanced: { database: { joins: true } },
     disabledPaths: [
       '/sign-in/email',
       '/sign-up/email',

@@ -1,6 +1,6 @@
 import { historyClient } from './login.ts'
 import { mint, SignInRequired } from './nintendo.ts'
-import { validMonth } from '../../shared/calendar.ts'
+import { validDay, validMonth } from '../../shared/calendar.ts'
 import type { Activity } from '../../shared/library.ts'
 
 // Only these fixed, read-only operations are used. Never forward user-supplied URLs or query strings.
@@ -119,9 +119,7 @@ export async function reportProfiles(client: Awaited<ReturnType<typeof reportCli
 function game(date: unknown, application: unknown, title: unknown, minutes: unknown): Activity | null {
   if (!minutes) return null
   if (
-    typeof date !== 'string' ||
-    !/^20\d\d-\d\d-\d\d$/.test(date) ||
-    new Date(date).toISOString().slice(0, 10) !== date ||
+    !validDay(date) ||
     typeof application !== 'string' ||
     !/^[\da-f]{16}$/i.test(application) ||
     typeof minutes !== 'number' ||

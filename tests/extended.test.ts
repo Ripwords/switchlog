@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PGlite } from '@electric-sql/pglite'
 import { randomBytes } from 'node:crypto'
-import { initialize, linkPlayer, sync, historyFor } from '../server/utils/store.ts'
+import { initialize, linkPlayer, sync, historyFor, scheduled } from '../server/utils/store.ts'
 import { connectHistory, syncHistory } from '../server/utils/extended.ts'
 import { monthlyDays, recentDays } from '../server/utils/reports.ts'
 
@@ -92,4 +92,46 @@ test('empty monthly reports release the lease and allow immediate further checks
   await db.query("UPDATE extended_history SET manual_after=manual_after-interval '10 seconds'")
   assert.equal((await check('05')).state, 'ready')
   assert.equal((await check('05')).state, 'limited')
+})
+
+test('mixed cron batches save each source once and preserve Store precedence', async (t) => {
+  process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
+  const db = new PGlite()
+  t.after(() => db.close())
+  await db.exec('CREATE TABLE "user" (id text PRIMARY KEY); INSERT INTO "user" VALUES (1),(2)')
+  await initialize(db)
+  for (const id of ['1', '2']) {
+    await linkPlayer(db, id, id, id)
+    await connectHistory(db, id, { session: 'private', device: id, profile: 'personal' })
+  }
+  const fake: typeof fetch = async (url) => {
+    if (String(url).endsWith('/api/token')) return Response.json({ id_token: 'test', access_token: 'test' })
+    if (String(url).includes('fetchDailySummaries'))
+      return Response.json({ dailySummaries: [day, { ...day, date: '2025-12-04' }] })
+    return Response.json({ available: [] })
+  }
+  t.mock.method(globalThis, 'fetch', fake)
+  let statements = 0
+  const counted = {
+    async query(sql: string, params?: unknown[]) {
+      statements++
+      return db.query<Record<string, unknown>>(sql, params)
+    }
+  }
+  const batch = await scheduled(counted, async (key) => ({
+    games: [],
+    updated: null,
+    daily: { [day.date]: [{ date: day.date, title: 'Lake', minutes: Number(key) }] }
+  }))
+  assert.deepEqual(batch, { checked: 4, failed: 0, reconnect: 0, remaining: false })
+  assert.equal(statements, 5, 'cleanup, claim, two bulk saves, empty claim')
+  for (const id of ['1', '2']) {
+    assert.deepEqual(
+      (await historyFor(db, id)).map((a) => a.minutes),
+      [31, Number(id)]
+    )
+  }
+  statements = 0
+  assert.equal((await syncHistory(counted, '1', 360)).state, 'not_due')
+  assert.equal(statements, 1)
 })

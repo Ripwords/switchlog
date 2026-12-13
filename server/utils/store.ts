@@ -1,4 +1,4 @@
-import { extendedSchema, syncHistory } from './extended.ts'
+import { extendedSchema, fetchHistory, saveHistories } from './extended.ts'
 import { monthOffset, type CalendarPage } from '../../shared/calendar.ts'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -59,7 +59,11 @@ export async function initialize(db: Database) {
     player text NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     played date NOT NULL, activity jsonb NOT NULL, PRIMARY KEY (player, played)
   )`)
+  await db.query(`CREATE INDEX IF NOT EXISTS players_sync_idx
+    ON players (coalesce(synced,'-infinity'::timestamptz), id) WHERE NOT reconnect`)
   await extendedSchema(db)
+  await db.query(`CREATE INDEX IF NOT EXISTS play_days_imports_idx
+    ON play_days (player) WHERE extension IS NULL AND activity->0 ? 'applicationId'`)
 }
 
 export async function linkPlayer(
@@ -83,22 +87,27 @@ export async function linkPlayer(
 const firstDay = '(SELECT min(played)::text FROM play_days WHERE player=$1)'
 const recentDays = 'SELECT played, activity FROM play_days WHERE player=$1 ORDER BY played DESC LIMIT 30'
 
-export async function historyFor(db: Database, id: string): Promise<Activity[]> {
-  const { rows } = await db.query(recentDays, [id])
+export async function historyFor(db: Database, id: string, before?: string): Promise<Activity[]> {
+  const { rows } = await db.query(
+    `SELECT activity FROM play_days WHERE player=$1 AND played < $2::date ORDER BY played DESC LIMIT 30`,
+    [id, before ?? 'infinity']
+  )
   return rows.flatMap((row) => row.activity as Activity[])
 }
 
 // The Store's own daily records always win, regardless of sync/import order.
 export async function addCalendarDays(db: Database, id: string, days: Record<string, Activity[]>) {
   const { rows } = await db.query(
-    `INSERT INTO play_days(player,played,activity)
-     SELECT p.id, d.key::date, d.value FROM players p CROSS JOIN jsonb_each($2::jsonb) d
-     WHERE p.id=$1
-     ON CONFLICT (player,played) DO NOTHING
-     RETURNING played::text AS date`,
+    `WITH inserted AS (
+       INSERT INTO play_days(player,played,activity)
+       SELECT p.id, d.key::date, d.value FROM players p CROSS JOIN jsonb_each($2::jsonb) d
+       WHERE p.id=$1
+       ON CONFLICT (player,played) DO NOTHING
+       RETURNING played
+     ) SELECT count(*)::int AS added, min(played)::text AS first FROM inserted`,
     [id, JSON.stringify(days)]
   )
-  return { added: rows.length, first: rows.map((row) => String(row.date)).sort()[0] ?? null }
+  return { added: Number(rows[0]!.added), first: rows[0]!.first as string | null }
 }
 
 export async function calendarFor(db: Database, id: string, month: string): Promise<CalendarPage> {
@@ -116,130 +125,151 @@ export async function calendarFor(db: Database, id: string, month: string): Prom
   return { first: row.first as string | null, activity: (row.days as Activity[][] | null)?.flat() ?? [] }
 }
 
-export async function sync(
-  db: Database,
-  id: string,
-  fetchGames = pull,
-  includeActivity = true
-): Promise<Library> {
-  const minutes = windowMinutes()
-  async function current() {
-    const { rows } = await db.query(
-      `SELECT games, synced, updated, reconnect, profile,
-      CASE WHEN $3 THEN ${firstDay} END AS first,
-      CASE WHEN $3 THEN (
-        SELECT json_agg(activity ORDER BY played DESC) FROM (${recentDays}) recent
-      ) END AS days,
-      (SELECT json_build_object('state',CASE WHEN h.lease_until>now() THEN 'syncing'
-        WHEN h.due<=now() THEN 'pending' ELSE h.state END,
-        'months',jsonb_array_length(h.completed),'synced',h.synced)
-       FROM extended_history h WHERE h.player=$1) AS extended,
-      COALESCE(lease_until > now(), false) AS busy, retry_after IS NOT NULL AS failed,
-      (profile IS NULL OR synced IS NULL OR synced <= now() - $2 * interval '1 minute')
-        AND (retry_after IS NULL OR retry_after <= now()) AS due
-      FROM players WHERE id=$1`,
-      [id, minutes, includeActivity]
-    )
-    const row = rows[0]
-    if (!row)
-      return {
-        due: false,
-        library: {
-          state: 'unlinked',
-          games: [],
-          synced: null,
-          updated: null,
-          windowMinutes: minutes
-        } as Library
-      }
-    const profile = row.profile as PlayerProfile | null
-    const library: Library = {
-      extended: (row.extended || undefined) as Library['extended'],
-      name: profile?.name || undefined,
-      avatar: profile?.avatar ?? null,
-      games: row.games as Game[],
-      calendarFirst: row.first as string | null,
-      activity: (row.days as Activity[][] | null)?.flat() ?? [],
-      synced: row.synced ? new Date(String(row.synced)).toISOString() : null,
-      updated: row.updated ? new Date(String(row.updated)).toISOString() : null,
-      windowMinutes: minutes,
-      state: row.reconnect ? 'reconnect' : row.busy ? 'syncing' : row.failed ? 'failed' : 'ready'
-    }
-    return { library, due: row.due && !row.busy && !row.reconnect }
-  }
-  const snapshot = await current()
-  if (!snapshot.due) return snapshot.library
-
-  const lease = randomUUID()
-  const { rows } = await db.query(
-    `UPDATE players SET lease=$3, lease_until=now()+interval '60 seconds'
-    WHERE id=$1 AND NOT reconnect AND (profile IS NULL OR synced IS NULL OR synced <= now() - $2 * interval '1 minute')
-      AND (lease_until IS NULL OR lease_until <= now())
-      AND (retry_after IS NULL OR retry_after <= now())
-    RETURNING credential`,
-    [id, minutes, lease]
-  )
-  if (!rows.length) return (await current()).library
-
+async function fetchStore(id: string, credential: string, fetchGames: typeof pull) {
   try {
-    const result = await fetchGames(unseal(String(rows[0]!.credential), id))
-    const { games, daily, updated } = result
-    const profile = 'profile' in result ? result.profile : null
-    // Persist Nintendo's own day buckets atomically with the snapshot. A replaced
-    // lease (including a reconnect) cannot commit any part of the old response.
-    await db.query(
-      `WITH saved AS (
-      UPDATE players SET games=$3::jsonb, updated=$4, synced=now(),
-        profile=COALESCE($6::jsonb, profile, '{}'::jsonb),
-        lease=NULL, lease_until=NULL, retry_after=NULL
-      WHERE id=$1 AND lease=$2 RETURNING id
-    ) INSERT INTO play_days(player,played,activity)
-      SELECT saved.id, d.key::date, d.value FROM saved CROSS JOIN jsonb_each($5::jsonb) d
-      ON CONFLICT (player,played) DO UPDATE SET activity=excluded.activity, extension=NULL`,
-      [
-        id,
-        lease,
-        JSON.stringify(games),
-        updated,
-        JSON.stringify(daily),
-        profile ? JSON.stringify(profile) : null
-      ]
-    )
-  } catch (err) {
-    await db.query(
-      `UPDATE players SET lease=NULL, lease_until=NULL, reconnect=$3,
-      retry_after=now()+interval '15 minutes' WHERE id=$1 AND lease=$2`,
-      [id, lease, err instanceof SignInRequired]
-    )
+    const result = await fetchGames(unseal(credential, id))
+    return { id, state: 'ready', ...result }
+  } catch (error) {
+    return { id, state: error instanceof SignInRequired ? 'reconnect' : 'failed' }
   }
-  return (await current()).library
+}
+
+// Commit snapshots and their daily records together. A replaced lease cannot
+// write any part of the old response, even after a disconnect and relink.
+async function saveStores(db: Database, lease: string, results: Awaited<ReturnType<typeof fetchStore>>[]) {
+  await db.query(
+    `WITH saved AS (
+      UPDATE players p SET games=coalesce(i.games,p.games),
+        updated=CASE WHEN i.state='ready' THEN i.updated ELSE p.updated END,
+        synced=CASE WHEN i.state='ready' THEN now() ELSE p.synced END,
+        profile=CASE WHEN i.state='ready' THEN coalesce(i.profile,p.profile,'{}'::jsonb) ELSE p.profile END,
+        reconnect=i.state='reconnect', lease=NULL, lease_until=NULL,
+        retry_after=CASE WHEN i.state!='ready' THEN now()+interval '15 minutes' END
+      FROM jsonb_to_recordset($2::jsonb) AS i(
+        id text,state text,games jsonb,daily jsonb,updated timestamptz,profile jsonb
+      )
+      WHERE p.id=i.id AND p.lease=$1 RETURNING p.id,i.daily
+    ) INSERT INTO play_days(player,played,activity)
+      SELECT s.id,d.key::date,d.value FROM saved s CROSS JOIN jsonb_each(s.daily) d
+      ON CONFLICT (player,played) DO UPDATE SET activity=excluded.activity, extension=NULL
+      WHERE play_days.extension IS NOT NULL OR play_days.activity IS DISTINCT FROM excluded.activity`,
+    [lease, JSON.stringify(results)]
+  )
+}
+
+export async function sync(db: Database, id: string, fetchGames = pull): Promise<Library> {
+  const minutes = windowMinutes()
+  // Return either the work claim or the dashboard. A due visit skips loading
+  // the old games and activity, and the final read cannot claim another pull.
+  async function current(lease: string | null) {
+    const { rows } = await db.query(
+      `WITH claimed AS (
+        UPDATE players SET lease=$3, lease_until=now()+interval '60 seconds'
+        WHERE id=$1 AND $3::uuid IS NOT NULL AND NOT reconnect
+          AND (profile IS NULL OR synced IS NULL OR synced<=now()-$2 * interval '1 minute')
+          AND (lease_until IS NULL OR lease_until<=now())
+          AND (retry_after IS NULL OR retry_after<=now())
+        RETURNING credential
+      )
+      SELECT c.credential, CASE WHEN c.credential IS NULL THEN games END AS games,
+        synced, updated, reconnect, profile,
+        CASE WHEN c.credential IS NULL THEN ${firstDay} END AS first,
+        CASE WHEN c.credential IS NULL THEN (
+          SELECT json_agg(activity ORDER BY played DESC) FROM (${recentDays}) recent
+        ) END AS days,
+        CASE WHEN c.credential IS NULL THEN (
+          SELECT json_build_object('state',CASE WHEN h.lease_until>now() THEN 'syncing'
+            WHEN h.due<=now() THEN 'pending' ELSE h.state END,
+            'months',jsonb_array_length(h.completed),'synced',h.synced)
+          FROM extended_history h WHERE h.player=$1
+        ) END AS extended,
+        lease_until > now() AS busy, retry_after IS NOT NULL AS failed
+      FROM players LEFT JOIN claimed c ON true WHERE id=$1`,
+      [id, minutes, lease]
+    )
+    return rows[0]
+  }
+  const lease = randomUUID()
+  let row = await current(lease)
+  if (row?.credential) {
+    const result = await fetchStore(id, String(row.credential), fetchGames)
+    await saveStores(db, lease, [result])
+    row = await current(null)
+  }
+  if (!row) return { state: 'unlinked', games: [], synced: null, updated: null, windowMinutes: minutes }
+  const profile = row.profile as PlayerProfile | null
+  return {
+    extended: (row.extended || undefined) as Library['extended'],
+    name: profile?.name || undefined,
+    avatar: profile?.avatar ?? null,
+    games: row.games as Game[],
+    calendarFirst: row.first as string | null,
+    activity: (row.days as Activity[][] | null)?.flat() ?? [],
+    synced: row.synced ? new Date(String(row.synced)).toISOString() : null,
+    updated: row.updated ? new Date(String(row.updated)).toISOString() : null,
+    windowMinutes: minutes,
+    state: row.reconnect ? 'reconnect' : row.busy ? 'syncing' : row.failed ? 'failed' : 'ready'
+  }
+}
+
+// Take only the four oldest jobs across both queues. Locks are released at
+// statement end, before any Nintendo requests. The lease still guards writes.
+async function claimBatch(db: Database, minutes: number, lease: string) {
+  const { rows } = await db.query(
+    `WITH store_due AS (
+      SELECT id,coalesce(synced,'-infinity'::timestamptz) AS priority FROM players
+      WHERE NOT reconnect AND coalesce(synced,'-infinity'::timestamptz)<=now()-$1 * interval '1 minute'
+        AND (lease_until IS NULL OR lease_until<=now()) AND (retry_after IS NULL OR retry_after<=now())
+      ORDER BY priority,id LIMIT 4 FOR UPDATE SKIP LOCKED
+    ), history_due AS (
+      SELECT player AS id,due AS priority FROM extended_history
+      WHERE state!='reconnect' AND due<=now() AND (lease_until IS NULL OR lease_until<=now())
+      ORDER BY due,player LIMIT 4 FOR UPDATE SKIP LOCKED
+    ), batch AS (
+      SELECT id,priority,false AS history FROM store_due
+      UNION ALL SELECT id,priority,true FROM history_due
+      ORDER BY priority,id,history LIMIT 4
+    ), stores AS (
+      UPDATE players p SET lease=$2,lease_until=now()+interval '60 seconds'
+      FROM batch b WHERE p.id=b.id AND NOT b.history RETURNING p.id,p.credential
+    ), reports AS (
+      UPDATE extended_history h SET lease=$2,lease_until=now()+interval '60 seconds'
+      FROM batch b WHERE h.player=b.id AND b.history RETURNING h.player AS id,h.credential,h.completed
+    )
+    SELECT id,credential,NULL::jsonb AS completed,false AS history FROM stores
+    UNION ALL SELECT id,credential,completed,true FROM reports`,
+    [minutes, lease]
+  )
+  return rows
 }
 
 export async function scheduled(db: Database, fetchGames = pull) {
   await db.query('DELETE FROM history_setup WHERE expires <= now()')
   const stop = Date.now() + 225_000
+  const minutes = windowMinutes()
   const result = { checked: 0, failed: 0, reconnect: 0, remaining: false }
   while (Date.now() < stop) {
-    const { rows } = await db.query(
-      `SELECT id, false AS history, synced AS priority FROM players WHERE NOT reconnect
-      AND (synced IS NULL OR synced <= now()-$1 * interval '1 minute')
-      AND (lease_until IS NULL OR lease_until<=now()) AND (retry_after IS NULL OR retry_after<=now())
-      UNION ALL
-      SELECT player, true, due FROM extended_history WHERE due<=now()
-      AND (lease_until IS NULL OR lease_until<=now())
-      ORDER BY priority NULLS FIRST, id LIMIT 4`,
-      [windowMinutes()]
-    )
-    if (!rows.length) return result
-    await Promise.all(
-      rows.map(async (row) => {
-        const { state } = row.history
-          ? await syncHistory(db, String(row.id), windowMinutes())
-          : await sync(db, String(row.id), fetchGames, false)
-        result.checked++
-        if (state === 'failed' || state === 'reconnect') result[state]++
-      })
-    )
+    const lease = randomUUID()
+    const jobs = await claimBatch(db, minutes, lease)
+    if (!jobs.length) return result
+    const [stores, reports] = await Promise.all([
+      Promise.all(
+        jobs
+          .filter((job) => !job.history)
+          .map((job) => fetchStore(String(job.id), String(job.credential), fetchGames))
+      ),
+      Promise.all(
+        jobs
+          .filter((job) => job.history)
+          .map((job) => fetchHistory(String(job.id), String(job.credential), job.completed as string[]))
+      )
+    ])
+    if (stores.length) await saveStores(db, lease, stores)
+    if (reports.length) await saveHistories(db, lease, minutes, reports)
+    for (const { state } of [...stores, ...reports]) {
+      result.checked++
+      if (state === 'failed' || state === 'reconnect') result[state]++
+    }
   }
   return { ...result, remaining: true }
 }

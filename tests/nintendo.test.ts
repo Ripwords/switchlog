@@ -39,6 +39,8 @@ test('Nintendo activity retains system, first and last dates, minutes, days and 
   assert.equal(data.games[0]?.first, '2025-02-14T00:00:00.000Z')
   assert.equal(data.games[0]?.played, '2026-02-17T00:00:00.000Z')
   assert.deepEqual(data.daily['2026-02-17'], [{ title: 'Dusk', minutes: 24, date: '2026-02-17' }])
+  const invalid = { ...payload.recentPlayHistories[0], playedDate: '2026-02-29' }
+  assert.deepEqual(parseHistory({ ...payload, recentPlayHistories: [invalid] }).daily, {})
   assert.throws(() => parseHistory({ playHistories: [] }))
   assert.throws(() => parseHistory({ playHistories: [{ ...row, totalPlayedMinutes: -1 }] }))
 })

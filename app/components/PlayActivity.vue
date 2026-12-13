@@ -4,9 +4,46 @@ import { playDays } from '../../shared/calendar'
 import { duration } from '../../shared/insights'
 
 const open = defineModel<boolean>('open', { required: true })
-const props = defineProps<{ games: Game[]; activity: Activity[] }>()
+const props = defineProps<{ games: Game[]; activity: Activity[]; first?: string | null }>()
 const emit = defineEmits<{ day: [date: string] }>()
-const days = computed(() => playDays(props.activity, props.games))
+const earlier = shallowRef<Activity[]>([])
+const loading = ref(false)
+const failed = ref(false)
+const exhausted = ref(false)
+let request: AbortController | undefined
+const days = computed(() => playDays([...props.activity, ...earlier.value], props.games))
+const oldest = computed(() => days.value.at(-1)?.date)
+const hasEarlier = computed(
+  () => !exhausted.value && props.first && oldest.value && props.first < oldest.value
+)
+async function loadEarlier() {
+  if (loading.value || !hasEarlier.value) return
+  const controller = new AbortController()
+  request = controller
+  failed.value = false
+  loading.value = true
+  try {
+    const page = await $fetch('/api/history', {
+      query: { before: oldest.value },
+      signal: controller.signal,
+      retry: 0
+    })
+    if (controller.signal.aborted) return
+    exhausted.value = !page.length
+    earlier.value = [...earlier.value, ...page]
+  } catch {
+    if (!controller.signal.aborted) failed.value = true
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
+  }
+}
+function reset() {
+  request?.abort()
+  earlier.value = []
+  loading.value = failed.value = exhausted.value = false
+}
+watch([open, () => props.activity], reset)
+onBeforeUnmount(() => request?.abort())
 const total = computed(() => days.value.reduce((sum, day) => sum + day.minutes, 0))
 const dateLabel = new Intl.DateTimeFormat('en-GB', {
   weekday: 'short',
@@ -65,6 +102,11 @@ const edition = /\s+[–—-]\s+(Nintendo Switch 2 Edition)$/i
             </li>
           </ul>
         </section>
+        <div v-if="hasEarlier" class="page-controls">
+          <button class="control" :disabled="loading" @click="loadEarlier">
+            {{ loading ? 'Loading…' : failed ? 'Retry loading earlier days' : 'Load earlier days' }}
+          </button>
+        </div>
       </div>
     </template>
   </USlideover>

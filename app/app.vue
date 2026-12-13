@@ -29,15 +29,32 @@ function clearFilters() {
 }
 const sort = ref('Recent')
 const visible = computed(() => {
+  const search = query.value.trim().toLowerCase()
   const filtered = games.value.filter(
-    (g) =>
-      (!group.value || group.value.matches(g)) &&
-      g.title.toLowerCase().includes(query.value.trim().toLowerCase())
+    (g) => (!group.value || group.value.matches(g)) && g.title.toLowerCase().includes(search)
   )
   if (sort.value === 'Most played') return filtered.sort(byTime)
   if (sort.value === 'Title A–Z') return filtered.sort((a, b) => a.title.localeCompare(b.title, 'en'))
   return filtered.sort((a, b) => (b.played || '').localeCompare(a.played || ''))
 })
+// The same snapshot powers charts, search and calendar artwork. Only render
+// the current grid/list page, after sorting and filtering the whole library.
+const pageSize = 36
+const page = ref(1)
+const pageCount = computed(() => Math.ceil(visible.value.length / pageSize))
+const pageGames = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+watch([query, sort, group], () => {
+  page.value = 1
+})
+watch(pageCount, (count) => {
+  page.value = Math.min(page.value, Math.max(1, count))
+})
+const heading = ref<HTMLElement>()
+function changePage(number: number) {
+  page.value = number
+  heading.value?.focus({ preventScroll: true })
+  heading.value?.scrollIntoView({ block: 'start' })
+}
 const selected = ref<Game>()
 const detailOpen = ref(false)
 const historyOpen = ref(false)
@@ -84,7 +101,7 @@ const lastSync = computed(() => {
 const toast = useToast()
 async function check() {
   const before = data.value?.synced
-  await refresh()
+  await refresh({ dedupe: 'defer' })
   const interval = data.value?.windowMinutes ?? 360
   const windowLabel = interval % 60 ? interval + ' minutes' : interval / 60 + ' hours'
   if (data.value?.state === 'ready' && !error.value)
@@ -94,7 +111,6 @@ async function check() {
       icon: 'i-lucide-circle-check'
     })
 }
-let extendedTimer: ReturnType<typeof setTimeout> | undefined
 let checkingReports = false
 async function refreshReports() {
   if (checkingReports) return
@@ -103,7 +119,7 @@ async function refreshReports() {
     if (data.value?.extended?.state === 'pending') {
       await $fetch('/api/extended/sync', { method: 'POST', headers: { 'x-switchlog': '1' }, body: {} })
     }
-    await refresh()
+    await refresh({ dedupe: 'defer' })
   } catch {
     toast.add({ title: 'Extended History will retry on your next visit.' })
   } finally {
@@ -112,30 +128,20 @@ async function refreshReports() {
 }
 let timer: ReturnType<typeof setTimeout> | undefined
 onMounted(() => {
+  // One timer covers both queues, even if Store and Extended History are busy together.
   watch(
-    data,
-    (library) => {
-      clearTimeout(extendedTimer)
-      const state = library?.extended?.state
-      if (state === 'pending' || state === 'syncing')
-        extendedTimer = setTimeout(refreshReports, state === 'pending' ? 500 : 3000)
-    },
-    { immediate: true }
-  )
-  watch(
-    () => [data.value?.state, status.value],
-    () => {
+    [data, status],
+    ([library, request]) => {
       clearTimeout(timer)
-      if (data.value?.state === 'syncing' && status.value === 'success')
-        timer = setTimeout(() => refresh(), 3000)
+      if (request !== 'success') return
+      const state = library?.extended?.state
+      if (state === 'pending' || state === 'syncing' || library?.state === 'syncing')
+        timer = setTimeout(refreshReports, state === 'pending' ? 500 : 3000)
     },
     { immediate: true }
   )
 })
-onUnmounted(() => {
-  clearTimeout(timer)
-  clearTimeout(extendedTimer)
-})
+onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
@@ -231,7 +237,7 @@ onUnmounted(() => {
           </div>
           <PlayInsights v-model="group" :games="games" :activity="changes" @day="showCalendar" />
           <div class="toolbar">
-            <h2>
+            <h2 ref="heading" tabindex="-1">
               Game library <span>{{ visible.length }}</span>
               <button
                 v-if="group"
@@ -265,13 +271,22 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="library" :class="mode === 'list' ? 'rows' : 'tiles'">
-            <button v-for="game in visible" :key="game.id" class="game" @click="detail(game)">
+            <button v-for="game in pageGames" :key="game.id" class="game" @click="detail(game)">
               <Cover :game="game" />
               <b>{{ game.title }}</b>
               <span class="playtime"><UIcon name="i-lucide-clock-3" />{{ duration(game.minutes) }}</span>
               <span class="played">{{ date(game.played) }}</span>
             </button>
           </div>
+          <nav v-if="pageCount > 1" class="page-controls" aria-label="Game library pages">
+            <button class="control" :disabled="page === 1" @click="changePage(page - 1)">
+              <UIcon name="i-lucide-chevron-left" /> Previous
+            </button>
+            <span aria-live="polite">{{ page }} / {{ pageCount }}</span>
+            <button class="control" :disabled="page === pageCount" @click="changePage(page + 1)">
+              Next <UIcon name="i-lucide-chevron-right" />
+            </button>
+          </nav>
           <div v-if="!visible.length" class="empty">
             <h2>No matching games</h2>
             <button class="control" @click="clearFilters">Clear filters</button>
@@ -349,6 +364,12 @@ onUnmounted(() => {
         />
       </template>
     </UModal>
-    <PlayActivity v-model:open="historyOpen" :activity="changes" :games="games" @day="openActivityDay" />
+    <PlayActivity
+      v-model:open="historyOpen"
+      :first="data?.calendarFirst"
+      :activity="changes"
+      :games="games"
+      @day="openActivityDay"
+    />
   </UApp>
 </template>

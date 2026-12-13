@@ -20,6 +20,9 @@ export async function extendedSchema(db: Database) {
   await db.query(
     'ALTER TABLE play_days ADD COLUMN IF NOT EXISTS extension text REFERENCES extended_history(player) ON DELETE CASCADE'
   )
+  await db.query('CREATE INDEX IF NOT EXISTS history_setup_expiry_idx ON history_setup (expires)')
+  await db.query(`CREATE INDEX IF NOT EXISTS extended_history_due_idx
+    ON extended_history (due, player) WHERE due IS NOT NULL AND state!='reconnect'`)
   // Cascading a disconnect only needs to find days owned by that history connection.
   await db.query(`CREATE INDEX IF NOT EXISTS play_days_extension_idx
     ON play_days (extension) WHERE extension IS NOT NULL`)
@@ -50,22 +53,23 @@ export async function syncHistory(
   // Reserve capacity atomically with the lease, including across serverless instances.
   const burstWindow = '50 seconds'
   const { rows } = await db.query(
-    `UPDATE extended_history SET lease=$2,lease_until=now()+interval '60 seconds',
-      manual_after=CASE WHEN $3 THEN GREATEST(now(),manual_after)+interval '10 seconds' ELSE manual_after END
-    WHERE player=$1 AND state!='reconnect' AND (lease_until IS NULL OR lease_until<=now())
-      AND (CASE WHEN $3 THEN (manual_after IS NULL OR manual_after<=now()+$4::interval) ELSE due<=now() END)
-    RETURNING credential,completed`,
+    `WITH target AS (
+      SELECT player,state,lease_until,manual_after,due FROM extended_history WHERE player=$1 FOR UPDATE
+    ), claimed AS (
+      UPDATE extended_history h SET lease=$2,lease_until=now()+interval '60 seconds',
+        manual_after=CASE WHEN $3 THEN GREATEST(now(),t.manual_after)+interval '10 seconds' ELSE t.manual_after END
+      FROM target t WHERE h.player=t.player AND t.state!='reconnect'
+        AND (t.lease_until IS NULL OR t.lease_until<=now())
+        AND (CASE WHEN $3 THEN (t.manual_after IS NULL OR t.manual_after<=now()+$4::interval) ELSE t.due<=now() END)
+      RETURNING h.credential,h.completed
+    )
+    SELECT c.credential,c.completed,t.state,t.lease_until>now() AS active,
+      ceil(extract(epoch FROM t.manual_after-now()-$4::interval))::int AS wait_seconds
+    FROM target t LEFT JOIN claimed c ON true`,
     [id, lease, !!month, burstWindow]
   )
-  if (!rows.length) {
-    const {
-      rows: [history]
-    } = await db.query(
-      `SELECT state, lease_until>now() AS active,
-        ceil(extract(epoch FROM manual_after-now()-$2::interval))::int AS wait_seconds
-        FROM extended_history WHERE player=$1`,
-      [id, burstWindow]
-    )
+  const history = rows[0]
+  if (!history?.credential) {
     const empty = { saved: 0, found: false }
     if (!history) return { ...empty, state: 'disconnected' }
     if (history.state === 'reconnect') return { ...empty, state: 'reconnect' }
@@ -73,12 +77,28 @@ export async function syncHistory(
     if (!month) return { ...empty, state: 'not_due' }
     return { ...empty, state: 'limited', retryAfter: Math.max(1, Number(history.wait_seconds)) }
   }
+  const result = await fetchHistory(
+    id,
+    String(history.credential),
+    history.completed as string[],
+    month,
+    request
+  )
+  const saved = await saveHistories(db, lease, minutes, [result], !!month)
+  return { state: result.state, saved, found: result.found }
+}
+
+export async function fetchHistory(
+  id: string,
+  credential: string,
+  completed: string[],
+  month?: string,
+  request = fetch
+) {
   try {
-    const { session, device, profile } = JSON.parse(
-      unseal(String(rows[0]!.credential), 'history:' + id)
-    ) as Connection
+    const { session, device, profile } = JSON.parse(unseal(credential, 'history:' + id)) as Connection
     const api = await reportClient(session, request)
-    const done = new Set(rows[0]!.completed as string[])
+    const done = new Set(completed)
     let pending = false
     let days: Record<string, Activity[]> = {}
     let found = false
@@ -101,30 +121,40 @@ export async function syncHistory(
       pending = todo.length > batch.length
     }
     const state = pending ? 'pending' : 'ready'
-    const saved = await db.query(
-      `WITH owner AS (
-        UPDATE extended_history SET lease=NULL, lease_until=NULL,completed=$3::jsonb,
-          state=CASE WHEN $6 THEN state ELSE $4 END,
-          due=CASE WHEN $6 THEN due WHEN $4='pending' THEN now() ELSE now()+$5 * interval '1 minute' END,
-          synced=CASE WHEN $6 THEN synced ELSE now() END
-        WHERE player=$1 AND lease=$2 RETURNING player
-      ) INSERT INTO play_days(player,played,activity,extension)
-        SELECT owner.player,j.key::date,j.value,owner.player FROM owner CROSS JOIN jsonb_each($7::jsonb) j
-        ON CONFLICT (player,played) DO UPDATE SET activity=excluded.activity
-        WHERE play_days.extension=excluded.extension RETURNING played`,
-      [id, lease, JSON.stringify([...done]), state, minutes, !!month, JSON.stringify(days)]
-    )
-    return { state, saved: saved.rows.length, found }
+    return { id, state, completed: [...done], days, found }
   } catch (error) {
-    const reconnect = error instanceof SignInRequired
-    const state = reconnect ? 'reconnect' : 'failed'
-    await db.query(
-      `UPDATE extended_history SET lease=NULL,lease_until=NULL,
-      state=CASE WHEN $4 AND NOT $3 THEN state ELSE $5 END,
-      due=CASE WHEN $3 THEN NULL WHEN $4 THEN due ELSE now()+interval '15 minutes' END
-      WHERE player=$1 AND lease=$2`,
-      [id, lease, reconnect, !!month, state]
-    )
-    return { state, saved: 0, found: false }
+    return { id, state: error instanceof SignInRequired ? 'reconnect' : 'failed', found: false }
   }
+}
+
+// Only the current lease can advance a cursor or write its dates. Manual lookups
+// share the lease but leave the scheduled cursor and retry window alone.
+export async function saveHistories(
+  db: Database,
+  lease: string,
+  minutes: number,
+  results: Awaited<ReturnType<typeof fetchHistory>>[],
+  manual = false
+) {
+  const { rows } = await db.query(
+    `WITH owner AS (
+      UPDATE extended_history h SET lease=NULL, lease_until=NULL,
+        completed=coalesce(i.completed,h.completed),
+        state=CASE WHEN $4 AND i.state!='reconnect' THEN h.state ELSE i.state END,
+        due=CASE WHEN i.state='reconnect' THEN NULL WHEN $4 THEN h.due
+          WHEN i.state='failed' THEN now()+interval '15 minutes'
+          WHEN i.state='pending' THEN now() ELSE now()+$3 * interval '1 minute' END,
+        synced=CASE WHEN $4 OR i.state IN ('failed','reconnect') THEN h.synced ELSE now() END
+      FROM jsonb_to_recordset($2::jsonb) AS i(id text,state text,completed jsonb,days jsonb)
+      WHERE h.player=i.id AND h.lease=$1 RETURNING h.player,i.days
+    ), written AS (
+      INSERT INTO play_days(player,played,activity,extension)
+      SELECT owner.player,j.key::date,j.value,owner.player FROM owner CROSS JOIN jsonb_each(owner.days) j
+      ON CONFLICT (player,played) DO UPDATE SET activity=excluded.activity
+      WHERE play_days.extension=excluded.extension AND play_days.activity IS DISTINCT FROM excluded.activity
+      RETURNING 1
+    ) SELECT count(*)::int AS saved FROM written`,
+    [lease, JSON.stringify(results), minutes, manual]
+  )
+  return Number(rows[0]!.saved)
 }

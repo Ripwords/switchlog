@@ -15,7 +15,9 @@ test('Better Auth upgrades an existing account, consumes hashed magic links once
   const pg = new PGlite()
   t.after(() => pg.close())
   // Use the real Better Auth/Kysely schema and SQL without opening a network port.
+  let statements = 0
   async function query(sql: string, values?: unknown[]) {
+    statements++
     const res = await pg.query(sql, values)
     return {
       ...res,
@@ -67,7 +69,9 @@ test('Better Auth upgrades an existing account, consumes hashed magic links once
   const verified = await verify(token)
   await assert.rejects(verify(token))
   const headers = new Headers({ cookie: verified.headers.getSetCookie()[0]!.split(';')[0]! })
+  statements = 0
   const session = await api.getSession({ headers })
+  assert.equal(statements, 1, 'session and user are loaded together')
   assert.equal(session?.user.id, legacy.user.id)
   assert.equal(session?.user.emailVerified, true)
   assert.equal((await pg.query('select * from players')).rows.length, 1)

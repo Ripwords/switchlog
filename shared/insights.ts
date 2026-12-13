@@ -27,16 +27,25 @@ export function timeline(games: Game[], activity: Activity[], range: 7 | 30 | 'y
   }
   if (!activity.length) return []
   // Nintendo supplies calendar dates. Leave gaps in the series, even between two reported days.
-  const last = Math.max(...activity.map((item) => Date.parse(item.date)))
+  const totals = new Map<string, { minutes: number; count: number; title: string }>()
+  let latest = ''
+  for (const item of activity) {
+    if (item.date > latest) latest = item.date
+    const day = totals.get(item.date) ?? { minutes: 0, count: 0, title: item.title }
+    day.minutes += item.minutes
+    day.count++
+    totals.set(item.date, day)
+  }
+  const last = Date.parse(latest)
   return Array.from({ length: range }, (_, i) => {
     const day = new Date(last - (range - 1 - i) * 86400000)
     const date = day.toISOString().slice(0, 10)
-    const entries = activity.filter((item) => item.date === date).sort((a, b) => b.minutes - a.minutes)
+    const record = totals.get(date)
     return {
       date,
       label: dayLabel.format(day),
-      value: entries.reduce((sum, item) => sum + item.minutes, 0),
-      title: entries.length > 1 ? entries.length + ' game records' : (entries[0]?.title ?? '')
+      value: record?.minutes ?? 0,
+      title: record && record.count > 1 ? record.count + ' game records' : (record?.title ?? '')
     }
   })
 }

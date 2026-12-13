@@ -417,6 +417,7 @@ h2 {
   margin: 44px 0 22px;
 }
 .toolbar h2 {
+  scroll-margin-top: 24px;
   margin-right: auto;
   display: flex;
   gap: 10px;
@@ -480,6 +481,20 @@ h2 {
 .switcher button[aria-pressed='true'] {
   background: var(--tint);
   color: var(--ink);
+}
+.page-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 24px;
+  color: var(--secondary-ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.page-controls button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .library {
   display: grid;

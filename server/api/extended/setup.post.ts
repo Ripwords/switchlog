@@ -33,9 +33,11 @@ export default defineEventHandler(async (event) => {
   }
   try {
     if (input?.step === 'cancel' || input?.step === 'disconnect') {
-      await db.query('DELETE FROM history_setup WHERE player=$1', [player])
-      if (input.step === 'disconnect')
-        await db.query('DELETE FROM extended_history WHERE player=$1', [player])
+      await db.query(
+        `WITH cleared AS (DELETE FROM history_setup WHERE player=$1)
+         DELETE FROM extended_history WHERE player=$1 AND $2`,
+        [player, input.step === 'disconnect']
+      )
       return { step: 'closed' as const }
     }
     if (input?.step === 'start' && input.consent === true) {

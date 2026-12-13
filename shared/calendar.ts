@@ -6,6 +6,12 @@ export interface CalendarPage {
 }
 
 // playedDate is a calendar day supplied by Nintendo, not a timestamp.
+export function validDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^20\d\d-\d{2}-\d{2}$/.test(value)) return false
+  const day = new Date(value)
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value
+}
+
 export function validMonth(value: unknown): value is string {
   return typeof value === 'string' && /^20\d\d-(0[1-9]|1[0-2])$/.test(value)
 }

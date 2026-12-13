@@ -56,9 +56,21 @@ Check that the email link returns to the expected origin and the first sign-in o
 
 A database lease prevents overlapping refreshes for the same player and connection. The server releases database connections while waiting for Nintendo. A successful Store refresh writes the library and daily records atomically. Repeated dates update in place. A transient failure keeps the previous snapshot and delays automatic retries by 15 minutes. Profile lookup failures preserve the saved avatar and nickname.
 
+### Query performance
+
+Better Auth joins the session and user in one lookup. A signed-in visit with a current library runs one more statement for the dashboard. A visit that needs a Store refresh claims the job, saves the result and reads the updated dashboard in three statements. The server releases its database connection between statements.
+
+| Path | How work is bounded |
+| --- | --- |
+| Library | One player snapshot supplies search, charts and artwork. The grid and list render 36 games per page. Changing pages makes no database request. |
+| Activity | The dashboard includes the latest 30 recorded days. **Load earlier days** sends the oldest visible date to `/api/history?before=YYYY-MM-DD`. Each indexed read returns up to 30 earlier days and keeps games from the same day together. |
+| Cron | One statement claims up to four jobs across the two queues. Each batch uses at most one bulk save for Store and one for Extended History. Each Nintendo connection still needs its own requests. |
+| Imports and corrections | One statement inserts missing dates and returns their count and earliest date. Sync skips rewrites of unchanged daily records. |
+| Cleanup | Expiry indexes cover magic links and unfinished setups. Partial indexes cover eligible Store and Extended History jobs, imported dates and days owned by Extended History. |
+
 ### Calendar performance
 
-The dashboard reads the library, earliest saved date and latest 30 recorded days in one SQL statement after session verification when no sync is due. If those days only cover part of a month, the calendar fetches the full month. This also covers the case where all 31 days have records.
+If the dashboard’s latest 30 recorded days only cover part of a month, the calendar fetches the full month. This also covers the case where all 31 days have records.
 
 The calendar uses the year and month as the page key. One query reads at most 31 daily rows, including all games on each day. The existing primary key on `(player, played)` supports the date range, the earliest date and the newest days. A partial index on `extension` helps Postgres find the calendar rows to remove when disconnecting Extended History.
 

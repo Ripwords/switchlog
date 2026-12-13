@@ -187,10 +187,73 @@ test('large calendar pages and dashboard snapshots each use one indexed query', 
   assert.equal(queries.length, 3)
   assert.equal(february.activity.length, 58)
   assert.equal(february.activity[0]?.date, '2024-02-29')
+  const earlier = await historyFor(counted, '1', snapshot.activity?.at(-1)?.date)
+  assert.equal(queries.length, 4)
+  assert.equal(earlier.length, 60)
+  assert.equal(earlier[0]?.date, '2026-01-02')
+  assert.equal(earlier.at(-1)?.date, '2025-12-04')
+  assert.deepEqual(await historyFor(db, '2', '2026-01-03'), [])
   for (const { sql, params } of queries) {
     const plan = await db.query('EXPLAIN ' + sql, params)
     assert.match(JSON.stringify(plan.rows), /play_days_pkey/)
   }
   const indexes = await db.query("SELECT indexname FROM pg_indexes WHERE tablename='play_days'")
   assert.ok(indexes.rows.some((row) => row.indexname === 'play_days_extension_idx'))
+})
+
+test('cron selects indexed queues and batches successes, retries and revoked sessions', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  await db.exec(`INSERT INTO "user" SELECT i::text FROM generate_series(4,4000) i;
+    INSERT INTO players(id,nintendo,credential,synced)
+      SELECT id,id,'unused',now() FROM "user" WHERE id::int>4;
+    INSERT INTO extended_history(player,credential,selection,due)
+      SELECT id,'unused',id,now()+interval '1 day' FROM players WHERE id::int>4;
+    INSERT INTO history_setup(player,payload,nonce,expires)
+      SELECT id,'unused',id,now()+interval '5 minutes' FROM players WHERE id::int>4;
+    UPDATE history_setup SET expires=now() WHERE player='5';
+    UPDATE players SET synced=null,lease_until=now()+interval '1 minute' WHERE id='6';
+    ANALYZE players; ANALYZE history_setup; ANALYZE extended_history;`)
+  for (const id of ['2', '3', '4']) await linkPlayer(db, id, id, id)
+  const statements: { sql: string; params?: unknown[] }[] = []
+  const counted = {
+    async query(sql: string, params?: unknown[]) {
+      statements.push({ sql, params })
+      return db.query<Record<string, unknown>>(sql, params)
+    }
+  }
+  const pull = async (key: string) => {
+    if (key === '3') throw Error('offline')
+    if (key === '4') throw new SignInRequired()
+    return sample(key)
+  }
+  assert.deepEqual(await scheduled(counted, pull), { checked: 4, failed: 1, reconnect: 1, remaining: false })
+  assert.equal(statements.length, 4, 'one cleanup, one claim, one bulk save, one empty claim')
+  assert.deepEqual((await db.query('SELECT player FROM play_days ORDER BY player')).rows, [
+    { player: '1' },
+    { player: '2' }
+  ])
+  assert.equal((await db.query("SELECT player FROM history_setup WHERE player='5'")).rows.length, 0)
+  const plans = []
+  for (const { sql, params } of statements.slice(0, 2)) {
+    plans.push(...(await db.query('EXPLAIN ' + sql, params)).rows)
+  }
+  for (const index of ['history_setup_expiry_idx', 'players_sync_idx', 'extended_history_due_idx'])
+    assert.match(JSON.stringify(plans), new RegExp(index))
+  statements.length = 0
+  assert.equal((await scheduled(counted, pull)).checked, 0)
+  assert.equal(statements.length, 2)
+})
+
+test('a replaced lease discards both stale games and daily records', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  const snapshot = await sync(db, '1', async () => {
+    await linkPlayer(db, '1', 'alice', 'replacement')
+    return sample('Stale')
+  })
+  assert.deepEqual(snapshot.games, [])
+  assert.deepEqual(await historyFor(db, '1'), [])
+  const current = await sync(db, '1', async (key) => sample(key))
+  assert.equal(current.games[0]?.title, 'replacement')
 })
