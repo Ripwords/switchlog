@@ -154,3 +154,43 @@ test('a new Store snapshot replaces an imported day without affecting older repo
   )
   assert.equal((await addCalendarDays(db, '1', days)).added, 0)
 })
+
+test('large calendar pages and dashboard snapshots each use one indexed query', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  await initialize(db)
+  await db.exec(`UPDATE players SET synced=now(), profile='{}', games='[{"title":"Lake"}]';
+    INSERT INTO play_days(player,played,activity)
+    SELECT '1', d::date, jsonb_build_array(
+      jsonb_build_object('title','Forest','date',d::date,'minutes',15),
+      jsonb_build_object('title','Lake','date',d::date,'minutes',30))
+    FROM generate_series('2020-01-01'::date,'2026-02-01'::date,interval '1 day') d;
+    ANALYZE play_days`)
+  const queries: { sql: string; params?: unknown[] }[] = []
+  const counted = {
+    async query(sql: string, params?: unknown[]) {
+      queries.push({ sql, params })
+      return db.query<Record<string, unknown>>(sql, params)
+    }
+  }
+  const snapshot = await sync(counted, '1')
+  assert.equal(queries.length, 1)
+  assert.equal(snapshot.calendarFirst, '2020-01-01')
+  assert.equal(snapshot.activity?.length, 60)
+  assert.equal(snapshot.activity?.at(-1)?.date, '2026-01-03')
+  const january = await calendarFor(counted, '1', '2026-01')
+  assert.equal(queries.length, 2)
+  assert.equal(january.activity.length, 62)
+  assert.equal(january.activity[0]?.date, '2026-01-31')
+  assert.equal(january.activity.at(-1)?.date, '2026-01-01')
+  const february = await calendarFor(counted, '1', '2024-02')
+  assert.equal(queries.length, 3)
+  assert.equal(february.activity.length, 58)
+  assert.equal(february.activity[0]?.date, '2024-02-29')
+  for (const { sql, params } of queries) {
+    const plan = await db.query('EXPLAIN ' + sql, params)
+    assert.match(JSON.stringify(plan.rows), /play_days_pkey/)
+  }
+  const indexes = await db.query("SELECT indexname FROM pg_indexes WHERE tablename='play_days'")
+  assert.ok(indexes.rows.some((row) => row.indexname === 'play_days_extension_idx'))
+})

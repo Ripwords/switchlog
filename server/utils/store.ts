@@ -1,5 +1,5 @@
 import { extendedSchema, syncHistory } from './extended.ts'
-import type { CalendarPage } from '../../shared/calendar.ts'
+import { monthOffset, type CalendarPage } from '../../shared/calendar.ts'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { attachDatabasePool } from '@vercel/functions'
@@ -79,11 +79,12 @@ export async function linkPlayer(
   if (!rows.length) throw Error('Disconnect the previous Nintendo account first')
 }
 
+// The primary key (player, played) serves the first date, newest days and month ranges.
+const firstDay = '(SELECT min(played)::text FROM play_days WHERE player=$1)'
+const recentDays = 'SELECT played, activity FROM play_days WHERE player=$1 ORDER BY played DESC LIMIT 30'
+
 export async function historyFor(db: Database, id: string): Promise<Activity[]> {
-  const { rows } = await db.query(
-    'SELECT activity FROM play_days WHERE player=$1 ORDER BY played DESC LIMIT 30',
-    [id]
-  )
+  const { rows } = await db.query(recentDays, [id])
   return rows.flatMap((row) => row.activity as Activity[])
 }
 
@@ -101,22 +102,34 @@ export async function addCalendarDays(db: Database, id: string, days: Record<str
 }
 
 export async function calendarFor(db: Database, id: string, month: string): Promise<CalendarPage> {
+  // The month is the page key. Limit *dates* before aggregating, never individual games.
   const { rows } = await db.query(
-    `SELECT (SELECT min(played) FROM play_days WHERE player=$1)::text AS first,
-      jsonb_agg(activity ORDER BY played DESC) AS days
-    FROM play_days WHERE player=$1 AND played >= $2::date
-      AND played < $2::date + interval '1 month'`,
-    [id, month + '-01']
+    `SELECT ${firstDay} AS first, json_agg(activity ORDER BY played DESC) AS days
+     FROM (
+       SELECT played, activity FROM play_days
+       WHERE player=$1 AND played >= $2::date AND played < $3::date
+       ORDER BY played DESC LIMIT 31
+     ) page`,
+    [id, month + '-01', monthOffset(month, 1) + '-01']
   )
   const row = rows[0]!
   return { first: row.first as string | null, activity: (row.days as Activity[][] | null)?.flat() ?? [] }
 }
 
-export async function sync(db: Database, id: string, fetchGames = pull): Promise<Library> {
+export async function sync(
+  db: Database,
+  id: string,
+  fetchGames = pull,
+  includeActivity = true
+): Promise<Library> {
   const minutes = windowMinutes()
   async function current() {
     const { rows } = await db.query(
       `SELECT games, synced, updated, reconnect, profile,
+      CASE WHEN $3 THEN ${firstDay} END AS first,
+      CASE WHEN $3 THEN (
+        SELECT json_agg(activity ORDER BY played DESC) FROM (${recentDays}) recent
+      ) END AS days,
       (SELECT json_build_object('state',CASE WHEN h.lease_until>now() THEN 'syncing'
         WHEN h.due<=now() THEN 'pending' ELSE h.state END,
         'months',jsonb_array_length(h.completed),'synced',h.synced)
@@ -125,7 +138,7 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
       (profile IS NULL OR synced IS NULL OR synced <= now() - $2 * interval '1 minute')
         AND (retry_after IS NULL OR retry_after <= now()) AS due
       FROM players WHERE id=$1`,
-      [id, minutes]
+      [id, minutes, includeActivity]
     )
     const row = rows[0]
     if (!row)
@@ -145,6 +158,8 @@ export async function sync(db: Database, id: string, fetchGames = pull): Promise
       name: profile?.name || undefined,
       avatar: profile?.avatar ?? null,
       games: row.games as Game[],
+      calendarFirst: row.first as string | null,
+      activity: (row.days as Activity[][] | null)?.flat() ?? [],
       synced: row.synced ? new Date(String(row.synced)).toISOString() : null,
       updated: row.updated ? new Date(String(row.updated)).toISOString() : null,
       windowMinutes: minutes,
@@ -220,7 +235,7 @@ export async function scheduled(db: Database, fetchGames = pull) {
       rows.map(async (row) => {
         const { state } = row.history
           ? await syncHistory(db, String(row.id), windowMinutes())
-          : await sync(db, String(row.id), fetchGames)
+          : await sync(db, String(row.id), fetchGames, false)
         result.checked++
         if (state === 'failed' || state === 'reconnect') result[state]++
       })

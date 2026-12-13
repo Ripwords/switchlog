@@ -20,6 +20,9 @@ export async function extendedSchema(db: Database) {
   await db.query(
     'ALTER TABLE play_days ADD COLUMN IF NOT EXISTS extension text REFERENCES extended_history(player) ON DELETE CASCADE'
   )
+  // Cascading a disconnect only needs to find days owned by that history connection.
+  await db.query(`CREATE INDEX IF NOT EXISTS play_days_extension_idx
+    ON play_days (extension) WHERE extension IS NOT NULL`)
 }
 
 export async function connectHistory(db: Database, id: string, connection: Connection) {

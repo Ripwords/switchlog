@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Game } from '../shared/library'
+import { createCalendarPages } from './utils/calendar-pages'
 
 import { duration, type Breakdown } from '../shared/insights'
 const colorMode = useColorMode()
@@ -9,6 +10,10 @@ useHead(() => ({
 
 const group = shallowRef<Breakdown | null>(null)
 const { data, error, refresh, status } = await useFetch('/api/library', { retry: 0 })
+const calendarPages = shallowRef(createCalendarPages(data.value))
+watch(data, (library) => {
+  calendarPages.value = createCalendarPages(library)
+})
 const games = computed(() => data.value?.games || [])
 const entry = computed(() => ['guest', 'unlinked', 'reconnect'].includes(data.value?.state || ''))
 const unavailable = computed(() => !data.value || !!error.value || data.value.state === 'unconfigured')
@@ -336,6 +341,7 @@ onUnmounted(() => {
       <template #body>
         <PlayCalendar
           :initial-day="calendarDay"
+          :pages="calendarPages"
           :extended="data?.extended"
           :games="games"
           :demo="data?.state === 'demo'"

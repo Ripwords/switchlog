@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { createCalendarPages } from '../app/utils/calendar-pages.ts'
 import assert from 'node:assert/strict'
 import { calendarMonth, monthOffset, playDays, validMonth } from '../shared/calendar.ts'
 import type { Game } from '../shared/library.ts'
@@ -80,4 +81,43 @@ test('Activity groups by recorded date across month boundaries and matches the c
   assert.equal(days[1]?.entries[0]?.image, 'old')
   assert.deepEqual(days[0]?.entries, calendarMonth('2026-01', records, games).days[0]?.entries)
   assert.deepEqual(playDays([], games), [])
+})
+
+test('a monthly page uses Activity only when the full month is covered', () => {
+  const entry = (date: string) => ({ date, title: 'Lake', minutes: 30 })
+  const partial = Array.from({ length: 30 }, (_, i) => entry('2026-01-' + String(31 - i).padStart(2, '0')))
+  const first = '2025-12-10'
+  const pages = createCalendarPages({ calendarFirst: first, activity: partial })
+  assert.equal(pages.get('2026-01'), undefined)
+  assert.equal(pages.get('2025-12'), undefined)
+  assert.deepEqual(pages.get('2026-02'), { first, activity: [] })
+  const full = [...partial, entry('2026-01-01')]
+  pages.set('2026-01', { first, activity: full })
+  assert.deepEqual(pages.get('2026-01')?.activity, full)
+  const recent = [entry('2026-02-15'), entry('2026-02-15'), entry('2026-02-01')]
+  assert.deepEqual(createCalendarPages({ calendarFirst: first, activity: recent }).get('2026-02'), {
+    first,
+    activity: recent
+  })
+  assert.deepEqual(
+    createCalendarPages({ calendarFirst: first, activity: [entry(first)] }).get('2025-12')?.activity,
+    [entry(first)]
+  )
+  assert.equal(createCalendarPages({ activity: partial }).get('2026-02'), undefined)
+})
+
+test('month cache is bounded, expires and is isolated to one dashboard snapshot', (t) => {
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
+  const empty = { first: null, activity: [] }
+  const pages = createCalendarPages()
+  for (let i = 1; i <= 7; i++) pages.set('2025-0' + i, empty)
+  assert.equal(pages.get('2025-01'), undefined)
+  assert.equal(pages.get('2025-02'), empty)
+  assert.equal(createCalendarPages().get('2025-02'), undefined)
+  const seeded = createCalendarPages({ calendarFirst: null, activity: [] })
+  assert.deepEqual(seeded.get('2026-01'), empty)
+  now += 120_000
+  assert.equal(pages.get('2025-02'), undefined)
+  assert.equal(seeded.get('2026-01'), undefined)
 })

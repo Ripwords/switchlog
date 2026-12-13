@@ -31,6 +31,7 @@ export interface ExtendedStatus {
 export interface Library {
   extended?: ExtendedStatus
   avatar?: string | null
+  calendarFirst?: string | null
   activity?: Activity[]
   name?: string
   games: Game[]

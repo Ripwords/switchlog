@@ -50,11 +50,19 @@ Check that the email link returns to the expected origin and the first sign-in o
 | --- | --- |
 | Signed-in visit | Checks the current player’s last successful sync against the rolling window. An existing player missing profile data also gets a profile refresh. |
 | Daily cron | [Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs) calls `/api/cron` at 22:00 UTC, or 06:00 the next day in Malaysia. It processes up to four due jobs at a time and stops starting batches after 225 seconds of a 300-second function. |
-| Calendar navigation | The authenticated `/api/calendar?month=YYYY-MM` route reads the player’s saved month from Neon. Changing months makes no request to Nintendo. |
+| Calendar navigation | Switchlog reuses complete months from Activity. A cache miss loads one month from `/api/calendar?month=YYYY-MM`. Changing months makes no request to Nintendo. |
 | Extended History | Visits and cron fetch up to three advertised months per batch. Once caught up, the normal rolling window applies. |
 | Check month | Requests one month directly, including months outside the advertised list. Each player can check six in quick succession, with one more available every ten seconds. |
 
 A database lease prevents overlapping refreshes for the same player and connection. The server releases database connections while waiting for Nintendo. A successful Store refresh writes the library and daily records atomically. Repeated dates update in place. A transient failure keeps the previous snapshot and delays automatic retries by 15 minutes. Profile lookup failures preserve the saved avatar and nickname.
+
+### Calendar performance
+
+The dashboard reads the library, earliest saved date and latest 30 recorded days in one SQL statement after session verification when no sync is due. If those days only cover part of a month, the calendar fetches the full month. This also covers the case where all 31 days have records.
+
+The calendar uses the year and month as the page key. One query reads at most 31 daily rows, including all games on each day. The existing primary key on `(player, played)` supports the date range, the earliest date and the newest days. A partial index on `extension` helps Postgres find the calendar rows to remove when disconnecting Extended History.
+
+Each open dashboard keeps up to six fetched months in memory for two minutes. Refreshing the library replaces that cache, including after Extended History changes. Calendar responses stay out of the service worker and persistent browser storage.
 
 ### Missing days and corrections
 

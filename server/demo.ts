@@ -27,6 +27,7 @@ export function demo(): Library {
     first: String(2019 + (i % 6)) + '-05-02',
     days: 18 + i
   }))
+  const activity = sampleHistory(games)
   return {
     state: 'demo',
     name: 'Sample player',
@@ -34,7 +35,8 @@ export function demo(): Library {
     updated: null,
     windowMinutes: windowMinutes(),
     games,
-    activity: sampleHistory(games)
+    activity,
+    calendarFirst: activity.at(-1)?.date ?? null
   }
 }
 

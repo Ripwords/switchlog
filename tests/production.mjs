@@ -48,7 +48,9 @@ for (const path of precached) {
   assert.ok(asset(path).length > 0)
 }
 const pg = createRequire(new URL(root + 'index.mjs', import.meta.url))('pg')
+let snapshotQueries = 0
 async function query(sql, params) {
+  if (/\b(?:players|play_days|extended_history)\b/i.test(sql)) snapshotQueries++
   const res = await db.query(sql, params)
   return {
     ...res,
@@ -206,6 +208,11 @@ globalThis.fetch = async (url, options) => {
 const linked = await call('/api/nintendo/finish', cookie + '; ' + link.cookie, { callback, consent: true })
 assert.equal(linked.status, 200)
 const page = (await call('/', cookie)).body
+// After the initial Nintendo sync, an ordinary dashboard read needs a single snapshot query.
+snapshotQueries = 0
+const snapshot = JSON.parse((await call('/api/library', cookie)).body)
+assert.equal(snapshotQueries, 1)
+assert.equal(snapshot.calendarFirst, '2026-01-01')
 assert.ok(page.includes('Confidential library'))
 assert.doesNotMatch(page, /secret-nintendo-one|private@nintendo.example/)
 assert.match(page, /AliceSwitch/)
@@ -218,8 +225,11 @@ assert.match(page, /30m/)
 assert.ok((await call('/api/history', cookie)).body.includes('Confidential library'))
 assert.match(page, /Play calendar/)
 assert.equal((await call('/api/calendar?month=2026-13', cookie)).status, 400)
+snapshotQueries = 0
 const january = JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body)
+assert.equal(snapshotQueries, 1)
 assert.equal(january.first, '2026-01-01')
+assert.deepEqual(snapshot.activity, january.activity)
 assert.deepEqual(january.activity, [
   { gameId: 'Switch/1', date: '2026-01-01', title: 'Confidential library', minutes: 30 }
 ])

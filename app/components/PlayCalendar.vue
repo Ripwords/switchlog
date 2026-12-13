@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import { calendarMonth, monthOffset, type CalendarPage } from '../../shared/calendar'
+import type { createCalendarPages } from '../utils/calendar-pages'
 import { duration } from '../../shared/insights'
 import type { Game, ExtendedStatus } from '../../shared/library'
 
-const props = defineProps<{ games: Game[]; initialDay?: string; demo?: boolean; extended?: ExtendedStatus }>()
+const props = defineProps<{
+  pages: ReturnType<typeof createCalendarPages>
+  games: Game[]
+  initialDay?: string
+  demo?: boolean
+  extended?: ExtendedStatus
+}>()
 const emit = defineEmits<{ changed: [] }>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date())
 const newest = [today, props.initialDay || ''].sort().at(-1)!.slice(0, 7)
@@ -29,48 +36,58 @@ const selected = ref('')
 const calendar = computed(() => calendarMonth(month.value, page.value?.activity || [], props.games))
 const day = computed(() => calendar.value.days.find((item) => item.date === selected.value))
 
+// On an Extended History change, wait for the refreshed library before opening
+// the requested month. Otherwise the old snapshot can overwrite the new report.
+let pendingMonth: string | undefined
+function onHistoryChanged(date: string | null) {
+  pendingMonth = (date || props.initialDay || today).slice(0, 7)
+  emit('changed')
+}
 watch(
-  [month, retry],
-  async ([value], _, onCleanup) => {
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    loading.value = true
-    failed.value = false
-    page.value = undefined
-    selected.value = ''
-    try {
-      const result = await $fetch('/api/calendar', {
-        query: { month: value },
-        retry: 0,
-        signal: controller.signal
-      })
-      if (controller.signal.aborted) return
-      page.value = result
-      earliest.value = result.first?.slice(0, 7) ?? value
-      const requested = calendar.value.days.find((item) => item.date === props.initialDay && item.minutes)
-      selected.value = requested?.date || calendar.value.latest || ''
-    } catch {
-      if (!controller.signal.aborted) failed.value = true
-    } finally {
-      if (!controller.signal.aborted) loading.value = false
-    }
-  },
-  { immediate: true }
-)
-
-watch(
-  () => props.extended?.synced,
+  () => props.pages,
   () => {
-    retry.value++
+    if (pendingMonth) month.value = pendingMonth
+    pendingMonth = undefined
   }
 )
 
-function onHistoryChanged(date: string | null) {
-  const target = (date || props.initialDay || today).slice(0, 7)
-  if (target === month.value) retry.value++
-  else month.value = target
-  emit('changed')
-}
+watch(
+  [month, retry, () => props.pages],
+  async ([value, , pages], _, onCleanup) => {
+    const cached = pages.get(value)
+    failed.value = false
+    loading.value = !cached
+    const previous = selected.value
+    page.value = cached
+    selected.value = ''
+    if (!cached) {
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+      try {
+        const result = await $fetch('/api/calendar', {
+          query: { month: value },
+          retry: 0,
+          signal: controller.signal
+        })
+        if (controller.signal.aborted) return
+        pages.set(value, result)
+        page.value = result
+      } catch {
+        if (!controller.signal.aborted) failed.value = true
+        return
+      } finally {
+        if (!controller.signal.aborted) loading.value = false
+      }
+    }
+    earliest.value = page.value?.first?.slice(0, 7) ?? value
+    const desired = previous.startsWith(value) ? previous : props.initialDay
+    selected.value =
+      calendar.value.days.find((item) => item.date === desired && item.minutes)?.date ||
+      calendar.value.latest ||
+      ''
+  },
+  { immediate: true }
+)
 
 function intensity(minutes: number) {
   return minutes >= 180 ? 4 : minutes >= 90 ? 3 : minutes >= 30 ? 2 : minutes > 0 ? 1 : 0
