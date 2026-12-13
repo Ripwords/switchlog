@@ -3,7 +3,6 @@ import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import assert from 'node:assert/strict'
-import { migrate } from '../scripts/schema.ts'
 import { database } from '../server/utils/store.ts'
 Object.assign(process.env, {
   BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
@@ -26,7 +25,13 @@ async function query(sql, params) {
 const stub = { query, connect: async () => ({ query, release() {} }) }
 Object.assign(database(), stub)
 Object.assign(pg.Pool.prototype, stub)
-await migrate()
+process.argv.push('--vercel')
+process.env.VERCEL_ENV = 'preview'
+await import('../scripts/migrate.ts?preview')
+assert.equal((await db.query("SELECT to_regclass('public.players') AS players")).rows[0].players, null)
+process.env.VERCEL_ENV = 'production'
+await import('../scripts/migrate.ts?production')
+process.argv.pop()
 const appFile = new URL(root + 'chunks/nitro/nitro.mjs', import.meta.url)
 const key = readFileSync(appFile, 'utf8').match(/useNitroApp as (\w+)/)[1]
 const app = (await import(appFile))[key]()
@@ -66,7 +71,27 @@ const signUp = async (name) => {
   assert.equal(r.status, 200)
   return r.cookie
 }
-assert.match((await call('/')).body, /Sign in to Switchlog/)
+// No cookie means no auth instance, connection pool or Nintendo call, even if
+// the deployment's connection string would throw during pool initialization.
+const originalUrl = process.env.DATABASE_URL
+process.env.DATABASE_URL = 'invalid-db-url'
+for (const cookies of ['', 'analytics=unrelated']) {
+  const guest = await call('/', cookies)
+  assert.equal(guest.status, 200)
+  assert.match(guest.body, /Sign in to Switchlog/)
+  assert.match(guest.body, /Create account/)
+  assert.match(guest.body, /href="\/favicon.svg"/)
+  assert.doesNotMatch(guest.body, /Play overview|Waiting for playtimes|Awaiting first sync|Try again/)
+  assert.equal(JSON.parse((await call('/api/library', cookies)).body).state, 'guest')
+}
+const unavailable = await call('/', '__Secure-better-auth.session_token=invalid')
+assert.match(unavailable.body, /Switchlog is unavailable/)
+assert.doesNotMatch(unavailable.body, /Play overview|Waiting for playtimes|Awaiting first sync/)
+process.env.DATABASE_URL = originalUrl
+assert.equal(
+  JSON.parse((await call('/api/library', 'better-auth.session_token=invalid')).body).state,
+  'guest'
+)
 assert.equal((await call('/api/cron')).status, 401)
 assert.equal((await call('/api/history')).status, 401)
 assert.equal((await call('/api/nintendo/start', '', {})).status, 401)

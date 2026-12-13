@@ -1,12 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { initialize, sync, linkPlayer, scheduled, historyFor } from '../server/utils/store.ts'
+import { initialize, sync, linkPlayer, scheduled, historyFor, pooledUrl } from '../server/utils/store.ts'
 import { SignInRequired } from '../server/utils/nintendo.ts'
 import { unseal } from '../server/utils/vault.ts'
 import { PGlite } from '@electric-sql/pglite'
 
 process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
+test('Neon direct and pooled URLs converge without changing database or credentials', () => {
+  const direct =
+    'postgresql://alice:p%40ss@ep-demo.ap-southeast-1.aws.neon.tech/games?channel_binding=require'
+  const pooled = new URL(pooledUrl(direct))
+  assert.equal(pooled.hostname, 'ep-demo-pooler.ap-southeast-1.aws.neon.tech')
+  assert.equal(pooled.password, 'p%40ss')
+  assert.equal(pooled.pathname, '/games')
+  assert.equal(pooled.searchParams.get('channel_binding'), 'require')
+  assert.equal(pooled.searchParams.get('sslmode'), 'verify-full')
+  assert.equal(pooledUrl(pooled.href), pooled.href)
+  assert.equal(pooledUrl('postgresql://localhost/games'), 'postgresql://localhost/games')
+})
 async function setup() {
   const db = new PGlite()
   await db.exec('CREATE TABLE "user" (id text PRIMARY KEY); INSERT INTO "user" VALUES (1),(2),(3)')

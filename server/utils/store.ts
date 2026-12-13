@@ -14,17 +14,24 @@ export interface Database {
   query(text: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>
 }
 
+export function pooledUrl(value: string) {
+  const url = new URL(value.trim())
+  if (url.hostname.endsWith('.neon.tech')) {
+    const endpoint = url.hostname.split('.')[0]!
+    if (endpoint.startsWith('ep-') && !endpoint.endsWith('-pooler')) {
+      url.hostname = endpoint + '-pooler' + url.hostname.slice(endpoint.length)
+    }
+    url.searchParams.set('sslmode', 'verify-full')
+  }
+  return url.href
+}
+
 // Initialize once per warm instance. Pool.query releases the client after each statement.
 let connection: Pool | undefined
 export function database() {
   if (connection) return connection
-  const url = new URL(process.env.DATABASE_URL!)
-  if (url.hostname.endsWith('.neon.tech')) {
-    if (!url.hostname.split('.')[0]?.endsWith('-pooler')) throw Error('Use the Neon pooled URL')
-    url.searchParams.set('sslmode', 'verify-full')
-  }
   const pool = new Pool({
-    connectionString: url.href,
+    connectionString: pooledUrl(process.env.DATABASE_URL!),
     max: 4,
     min: 0,
     idleTimeoutMillis: 5000,

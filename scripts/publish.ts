@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { verifiedTeam } from './account.ts'
 import { migrate } from './schema.ts'
 import { configured } from '../server/utils/vault.ts'
-import { windowMinutes } from '../server/utils/store.ts'
+import { pooledUrl, windowMinutes } from '../server/utils/store.ts'
 
 function read(cmd: string, ...args: string[]) {
   return execFileSync(cmd, args, {
@@ -26,7 +26,7 @@ async function main() {
   if (existsSync('.vercel/project.json') || read('git', 'remote') || read('git', 'status', '--porcelain')) {
     throw Error('First publication only. Expected an unlinked repository with clean commits.')
   }
-  const url = process.env.DATABASE_URL
+  const url = process.env.DATABASE_URL && pooledUrl(process.env.DATABASE_URL)
   if (!url || !/^[^.]+-pooler\..+\.neon\.tech$/.test(new URL(url).hostname))
     throw Error('A pooled Neon DATABASE_URL is required.')
   if (!configured()) throw Error('Set SWITCHLOG_KEY and BETTER_AUTH_SECRET before publishing.')

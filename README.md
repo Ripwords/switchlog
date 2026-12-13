@@ -17,7 +17,9 @@ For live data, use a dedicated Neon database. This workspace has a private local
 | BETTER_AUTH_URL | Local origin or canonical HTTPS origin. Production uses VERCEL_PROJECT_PRODUCTION_URL by default. |
 | SYNC_WINDOW_MINUTES | Defaults to 360. Accepts integers from 5 to 1440. |
 
-Run `bun run db:migrate` and restart `bun run dev`. Migrations create Better Auth's tables followed by two application tables. No schema creation runs in the request path. Use a separate database branch and secrets for nonproduction work.
+Run `bun run db:migrate` and restart `bun run dev`. Migrations create Better Auth's tables followed by two application tables. The Vercel production build runs these migrations automatically after the Nuxt build. Preview deployments skip migrations. Use a separate database branch and secrets for nonproduction work.
+
+Signed-out visits skip session and library queries when the browser has no Better Auth session cookie. A standard direct Neon endpoint is converted to its pooled hostname automatically. For a session or library error, check the Vercel function logs for `Switchlog request failed` and the stage and error code. No credentials are included in this diagnostic.
 
 ## Nintendo connection
 
