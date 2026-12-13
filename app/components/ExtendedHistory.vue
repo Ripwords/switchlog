@@ -132,15 +132,19 @@ async function checkMonth() {
           Nintendo.
         </p>
         <form @submit.prevent="checkMonth">
-          <label
-            >Report month<input
-              v-model="target"
-              type="month"
-              min="2017-03"
-              :max="new Date().toISOString().slice(0, 7)"
-              required
-              :disabled="busy"
-          /></label>
+          <label>
+            Report month
+            <span class="month-field">
+              <input
+                v-model="target"
+                type="month"
+                min="2017-03"
+                :max="new Date().toISOString().slice(0, 7)"
+                required
+                :disabled="busy"
+              />
+            </span>
+          </label>
           <button class="control" :disabled="busy || remaining > 0">
             {{ busy ? 'Checking…' : remaining ? 'Try again in ' + remaining + 's' : 'Check month' }}
           </button>
@@ -258,7 +262,8 @@ label {
   margin-top: 3px;
 }
 select,
-input:not([type='checkbox']) {
+input[type='password'],
+.month-field {
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
@@ -269,6 +274,21 @@ input:not([type='checkbox']) {
   padding: 9px;
   margin-top: 5px;
   font-size: 14px;
+}
+/* Keep the border and padding independent of the native iOS month picker. */
+.month-field {
+  display: flex;
+  padding-block: 0;
+  min-height: 41px;
+}
+.month-field input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  font: inherit;
 }
 .control {
   width: 100%;
@@ -281,7 +301,8 @@ input:not([type='checkbox']) {
     padding-block: 11px;
   }
   select,
-  input:not([type='checkbox']) {
+  input[type='password'],
+  .month-field {
     min-height: 44px;
     font-size: 16px;
   }
