@@ -133,8 +133,6 @@ button:disabled {
 .sync,
 .heading,
 .control,
-.kicker,
-.secondary,
 .rank-row,
 .ranking button,
 .toolbar,
@@ -255,80 +253,9 @@ h2 {
   grid-template-columns: 1.65fr 1fr;
   gap: 22px;
 }
-.hero,
 .ranking {
   border-radius: 19px;
   min-width: 0;
-}
-.hero {
-  padding: 34px 36px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  background: #120f29;
-  color: white;
-}
-.hero::before,
-.hero::after {
-  content: '';
-  inset: 0;
-  position: absolute;
-  z-index: -1;
-}
-.hero::before {
-  background: url('/dusk.png') center / 100% 100%;
-  image-rendering: pixelated;
-}
-.hero::after {
-  background: linear-gradient(90deg, #110f29fa, #110f29d1 31%, transparent 64%);
-}
-.kicker {
-  gap: 8px;
-  font-size: 15px;
-  font-weight: 540;
-  color: #f7efff;
-}
-.kicker .iconify {
-  font-size: 18px;
-}
-.total {
-  font-size: clamp(43px, 4.6vw, 62px);
-  font-weight: 670;
-  line-height: 1.17;
-  letter-spacing: -0.055em;
-  margin-top: 9px;
-}
-.total small {
-  font-size: 0.56em;
-  font-weight: 540;
-  letter-spacing: -0.03em;
-  margin-left: 0.09em;
-}
-.secondary {
-  margin-top: 35px;
-}
-.secondary div {
-  display: grid;
-  gap: 2px;
-}
-.secondary div + div {
-  padding-left: 25px;
-  border-left: 1px solid #ffffff38;
-  margin-left: 25px;
-}
-.secondary span {
-  font-size: 13px;
-  color: #d6d4e2;
-}
-.secondary strong {
-  font-size: 22px;
-  font-weight: 620;
-  letter-spacing: -0.035em;
-}
-.ranking {
   background: var(--paper);
   border: 1px solid var(--stroke);
   display: grid;
@@ -632,16 +559,10 @@ footer a {
   .tiles {
     --columns: 5;
   }
-  .hero {
-    padding: 28px;
-  }
 }
 @media (max-width: 850px) {
   .summary {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .hero {
-    min-height: 240px;
   }
   .tiles {
     --columns: 4;
@@ -721,33 +642,6 @@ footer a {
   }
   h2 {
     font-size: 21px;
-  }
-  .hero {
-    min-height: 208px;
-    padding: 21px;
-  }
-  .hero::before {
-    background-size: auto 100%;
-    background-position: 78% center;
-  }
-  .hero::after {
-    background: linear-gradient(90deg, #110f29ed, #110f29ad 43%, #110f2914 82%);
-  }
-  .total {
-    font-size: clamp(32px, 10vw, 43px);
-  }
-  .secondary {
-    margin-top: 25px;
-  }
-  .secondary strong {
-    font-size: 19px;
-  }
-  .secondary span {
-    font-size: 12px;
-  }
-  .secondary div + div {
-    margin-left: 15px;
-    padding-left: 15px;
   }
   .tiles {
     --columns: 2;

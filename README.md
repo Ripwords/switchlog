@@ -23,7 +23,7 @@
 
 | View | What you can do |
 | --- | --- |
-| **Overview** | Compare your top three games, total playtime and average time per game. |
+| **Overview** | See your total hours, average per game and top three games. Shuffle through animated time comparisons and facts about individual titles, or pause on a favorite. |
 | **Library** | Search by title, switch between covers and a list, or open a game to see first and last play dates and its share of your total hours. |
 | **Insights** | Compare 7 or 30 days of play, see when you started each game, and filter your library by hours or console generation. |
 | **Activity** | Browse your last 30 recorded play days with cover art and daily totals. Tap a date to jump to the calendar. |

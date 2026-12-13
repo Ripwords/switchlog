@@ -18,7 +18,6 @@ const games = computed(() => data.value?.games || [])
 const entry = computed(() => ['guest', 'unlinked', 'reconnect'].includes(data.value?.state || ''))
 const unavailable = computed(() => !data.value || !!error.value || data.value.state === 'unconfigured')
 const total = computed(() => games.value.reduce((sum, g) => sum + g.minutes, 0))
-const average = computed(() => Math.round(total.value / (games.value.length || 1)))
 const byTime = (a: Game, b: Game) => (b.minutes ?? -1) - (a.minutes ?? -1)
 const top = computed(() => [...games.value].sort(byTime).slice(0, 3))
 const mode = ref<'grid' | 'list'>('grid')
@@ -182,23 +181,7 @@ onUnmounted(() => clearTimeout(timer))
         <p v-if="message" class="notice" role="status">{{ message }}</p>
         <template v-if="games.length">
           <div class="summary">
-            <section class="hero">
-              <div class="kicker"><UIcon name="i-lucide-clock-3" />Total playtime</div>
-              <div class="total">
-                {{ Math.floor(total / 60).toLocaleString('en-US') }}<small>h</small> {{ total % 60
-                }}<small>m</small>
-              </div>
-              <div class="secondary">
-                <div>
-                  <strong>{{ games.length }}</strong
-                  ><span>Games played</span>
-                </div>
-                <div>
-                  <strong>{{ duration(average) }}</strong
-                  ><span>Avg. per game</span>
-                </div>
-              </div>
-            </section>
+            <PlayHero :total="total" :games="games" :top="top" :activity="changes" @select="detail" />
             <section class="ranking">
               <h2>Most played</h2>
               <button v-for="(game, index) in top" :key="game.id" @click="detail(game)">
