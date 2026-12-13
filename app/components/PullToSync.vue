@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { bindPullGesture, pullThreshold } from '../utils/pull-gesture'
+
 const props = defineProps<{ busy: boolean; remaining: number; sync: () => Promise<void> }>()
-const threshold = 84
+const indicator = ref<HTMLElement>()
 const distance = ref(0)
 const pending = ref(false)
-const ready = computed(() => distance.value >= threshold)
+const ready = computed(() => distance.value >= pullThreshold)
 const label = computed(() => {
   if (pending.value) return 'Syncing with Nintendo…'
   if (!distance.value) return ''
@@ -13,20 +15,12 @@ const label = computed(() => {
 const offset = computed(() => {
   if (pending.value) return 0
   // Slow the indicator down as the finger travels past the release point.
-  const delta = distance.value - threshold
+  const delta = distance.value - pullThreshold
   return delta < 0 ? delta * 0.7 : 20 * (1 - Math.exp(-delta / 90))
 })
 
-let gesture: AbortController | undefined
-function cancel() {
-  gesture?.abort()
-  gesture = undefined
-  distance.value = 0
-}
-async function release(event: TouchEvent) {
-  const shouldSync = ready.value && !event.touches.length && !props.busy && !props.remaining
-  cancel()
-  if (!shouldSync || window.scrollY > 0) return
+async function release() {
+  if (pending.value || props.busy || props.remaining) return
   pending.value = true
   try {
     await props.sync()
@@ -34,51 +28,23 @@ async function release(event: TouchEvent) {
     pending.value = false
   }
 }
-function start(event: TouchEvent) {
-  cancel()
-  const origin = event.touches[0]
-  const target = event.target
-  if (
-    !origin ||
-    event.touches.length !== 1 ||
-    props.busy ||
-    pending.value ||
-    window.scrollY > 0 ||
-    (window.visualViewport?.scale ?? 1) > 1 ||
-    !(target instanceof Element) ||
-    !target.closest('.mast, main.wrap') ||
-    target.closest('input, select, textarea, [contenteditable], [role="dialog"]')
-  )
-    return
-
-  // Only block native scrolling for an active downward pull. Leave normal
-  // scrolling, zoom, horizontal gestures and teleported panels alone.
-  gesture = new AbortController()
-  const { signal } = gesture
-  const move = (event: TouchEvent) => {
-    const touch = event.touches[0]
-    if (!touch || event.touches.length !== 1 || !event.cancelable || window.scrollY > 0 || props.busy)
-      return cancel()
-    const dy = touch.clientY - origin.clientY
-    const dx = Math.abs(touch.clientX - origin.clientX)
-    if (dy <= 0 || dx >= dy) return cancel()
-    event.preventDefault()
-    distance.value = dy
-  }
-  document.addEventListener('touchmove', move, { passive: false, signal })
-  document.addEventListener('touchend', release, { signal })
-  document.addEventListener('touchcancel', cancel, { signal })
-  window.addEventListener('blur', cancel, { signal })
-}
-onMounted(() => document.addEventListener('touchstart', start, { passive: true }))
-onBeforeUnmount(() => {
-  cancel()
-  document.removeEventListener('touchstart', start)
+let unbind: (() => void) | undefined
+onMounted(() => {
+  // The indicator, header and main content share the same dashboard root.
+  unbind = bindPullGesture(indicator.value!.parentElement!, {
+    available: () => !props.busy && !pending.value,
+    progress: (pixels) => {
+      distance.value = pixels
+    },
+    release
+  })
 })
+onBeforeUnmount(() => unbind?.())
 </script>
 
 <template>
   <div
+    ref="indicator"
     class="pull-sync"
     role="status"
     :class="{ dragging: distance, active: pending || (ready && !remaining) }"
