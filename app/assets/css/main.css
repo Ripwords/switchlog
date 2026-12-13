@@ -417,7 +417,6 @@ h2 {
   margin: 44px 0 22px;
 }
 .toolbar h2 {
-  scroll-margin-top: 24px;
   margin-right: auto;
   display: flex;
   gap: 10px;
@@ -497,13 +496,27 @@ h2 {
   cursor: default;
 }
 .library {
+  position: relative;
+  --columns: 1;
+}
+.library-row {
   display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: inherit;
+}
+.library-row[data-virtual] {
+  position: absolute;
+  inset-inline: 0;
 }
 .tiles {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  --columns: 6;
   gap: 28px 19px;
 }
+.library-row > div {
+  min-width: 0;
+}
 .game {
+  width: 100%;
   min-width: 0;
   text-align: left;
 }
@@ -535,9 +548,6 @@ h2 {
 }
 .tiles .played {
   display: none;
-}
-.rows {
-  grid-template-columns: minmax(0, 1fr);
 }
 .rows .game {
   display: grid;
@@ -620,7 +630,7 @@ footer a {
     padding: 22px 18px;
   }
   .tiles {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    --columns: 5;
   }
   .hero {
     padding: 28px;
@@ -634,7 +644,7 @@ footer a {
     min-height: 240px;
   }
   .tiles {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    --columns: 4;
   }
   .toolbar {
     flex-wrap: wrap;
@@ -740,7 +750,7 @@ footer a {
     padding-left: 15px;
   }
   .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --columns: 2;
     gap: 21px 14px;
   }
   .tiles b {

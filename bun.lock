@@ -8,6 +8,7 @@
         "@fontsource-variable/geist": "5.3.1",
         "@iconify-json/lucide": "1.2.165",
         "@nuxt/ui": "4.13.2",
+        "@tanstack/vue-virtual": "3.13.60",
         "@vercel/functions": "3.7.6",
         "nuxt": "4.7.1",
         "pg": "8.23.1",

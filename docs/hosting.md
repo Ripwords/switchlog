@@ -62,7 +62,7 @@ Better Auth joins the session and user in one lookup. A signed-in visit with a c
 
 | Path | How work is bounded |
 | --- | --- |
-| Library | One player snapshot supplies search, charts and artwork. The grid and list render 36 games per page. Changing pages makes no database request. |
+| Library | One player snapshot supplies search, charts and artwork. The grid and list scroll continuously. Large libraries render nearby rows as you scroll without additional database requests. |
 | Activity | The dashboard includes the latest 30 recorded days. **Load earlier days** sends the oldest visible date to `/api/history?before=YYYY-MM-DD`. Each indexed read returns up to 30 earlier days and keeps games from the same day together. |
 | Cron | One statement claims up to four jobs across the two queues. Each batch uses at most one bulk save for Store and one for Extended History. Each Nintendo connection still needs its own requests. |
 | Imports and corrections | One statement inserts missing dates and returns their count and earliest date. Sync skips rewrites of unchanged daily records. |

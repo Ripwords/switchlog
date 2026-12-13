@@ -197,7 +197,13 @@ globalThis.fetch = async (url, options) => {
           titleName: 'Confidential library',
           totalPlayedMinutes: 34,
           platform: 'Nintendo Switch'
-        }
+        },
+        ...Array.from({ length: 100 }, (_, index) => ({
+          titleId: String(index + 2),
+          titleName: 'Library game ' + (index + 2),
+          totalPlayedMinutes: 5,
+          platform: 'Nintendo Switch'
+        }))
       ],
       recentPlayHistories: [
         { playedDate: '2026-01-01', dailyPlayHistories: [{ titleId: '1', totalPlayedMinutes: 30 }] }
@@ -215,6 +221,12 @@ snapshotQueries = 0
 const snapshot = JSON.parse((await call('/api/library', cookie)).body)
 assert.equal(snapshotQueries, 1)
 assert.equal(snapshot.calendarFirst, '2026-01-01')
+// The client can search the entire snapshot. SSR renders only the initial cards.
+assert.equal(snapshot.games.length, 101)
+assert.ok(page.includes('Library game 101'))
+assert.equal((page.match(/class="game"/g) ?? []).length, 24)
+assert.match(page, /aria-setsize="101"/)
+assert.doesNotMatch(page, /Game library pages/)
 assert.ok(page.includes('Confidential library'))
 assert.doesNotMatch(page, /secret-nintendo-one|private@nintendo.example/)
 assert.match(page, /AliceSwitch/)

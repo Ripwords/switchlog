@@ -37,24 +37,6 @@ const visible = computed(() => {
   if (sort.value === 'Title A–Z') return filtered.sort((a, b) => a.title.localeCompare(b.title, 'en'))
   return filtered.sort((a, b) => (b.played || '').localeCompare(a.played || ''))
 })
-// The same snapshot powers charts, search and calendar artwork. Only render
-// the current grid/list page, after sorting and filtering the whole library.
-const pageSize = 36
-const page = ref(1)
-const pageCount = computed(() => Math.ceil(visible.value.length / pageSize))
-const pageGames = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-watch([query, sort, group], () => {
-  page.value = 1
-})
-watch(pageCount, (count) => {
-  page.value = Math.min(page.value, Math.max(1, count))
-})
-const heading = ref<HTMLElement>()
-function changePage(number: number) {
-  page.value = number
-  heading.value?.focus({ preventScroll: true })
-  heading.value?.scrollIntoView({ block: 'start' })
-}
 const selected = ref<Game>()
 const detailOpen = ref(false)
 const historyOpen = ref(false)
@@ -237,7 +219,7 @@ onUnmounted(() => clearTimeout(timer))
           </div>
           <PlayInsights v-model="group" :games="games" :activity="changes" @day="showCalendar" />
           <div class="toolbar">
-            <h2 ref="heading" tabindex="-1">
+            <h2 id="library-heading">
               Game library <span>{{ visible.length }}</span>
               <button
                 v-if="group"
@@ -270,24 +252,14 @@ onUnmounted(() => clearTimeout(timer))
               </button>
             </div>
           </div>
-          <div class="library" :class="mode === 'list' ? 'rows' : 'tiles'">
-            <button v-for="game in pageGames" :key="game.id" class="game" @click="detail(game)">
-              <Cover :game="game" />
-              <b>{{ game.title }}</b>
-              <span class="playtime"><UIcon name="i-lucide-clock-3" />{{ duration(game.minutes) }}</span>
-              <span class="played">{{ date(game.played) }}</span>
-            </button>
-          </div>
-          <nav v-if="pageCount > 1" class="page-controls" aria-label="Game library pages">
-            <button class="control" :disabled="page === 1" @click="changePage(page - 1)">
-              <UIcon name="i-lucide-chevron-left" /> Previous
-            </button>
-            <span aria-live="polite">{{ page }} / {{ pageCount }}</span>
-            <button class="control" :disabled="page === pageCount" @click="changePage(page + 1)">
-              Next <UIcon name="i-lucide-chevron-right" />
-            </button>
-          </nav>
-          <div v-if="!visible.length" class="empty">
+          <GameLibrary
+            v-if="visible.length"
+            :games="visible"
+            :mode="mode"
+            :format-date="date"
+            @select="detail"
+          />
+          <div v-else class="empty">
             <h2>No matching games</h2>
             <button class="control" @click="clearFilters">Clear filters</button>
           </div>
