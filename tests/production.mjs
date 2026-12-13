@@ -129,6 +129,7 @@ assert.equal(
 )
 assert.equal((await call('/api/cron')).status, 401)
 assert.equal((await call('/api/history')).status, 401)
+assert.equal((await call('/api/calendar?month=2026-01')).status, 401)
 assert.equal((await call('/api/nintendo/start', '', {})).status, 401)
 for (const path of ['sign-in/email', 'sign-up/email']) {
   assert.equal((await call('/api/auth/' + path, '', {})).status, 404)
@@ -179,14 +180,30 @@ assert.match(page, /Game mix/)
 assert.match(page, /30m/)
 
 assert.ok((await call('/api/history', cookie)).body.includes('Confidential library'))
+assert.match(page, /Play calendar/)
+assert.equal((await call('/api/calendar?month=2026-13', cookie)).status, 400)
+const january = JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body)
+assert.equal(january.first, '2026-01-01')
+assert.deepEqual(january.activity, [
+  { gameId: 'Switch/1', date: '2026-01-01', title: 'Confidential library', minutes: 30 }
+])
+assert.deepEqual(JSON.parse((await call('/api/calendar?month=2025-12', cookie)).body).activity, [])
 const other = await signUp('Bob')
 assert.doesNotMatch(
   (await call('/api/library?player=Alice', other)).body,
   /Confidential library|AliceSwitch|testmii/
 )
 assert.equal((await call('/api/history?player=Alice', other)).body, '[]')
+assert.deepEqual(JSON.parse((await call('/api/calendar?month=2026-01&player=Alice', other)).body), {
+  first: null,
+  activity: []
+})
 assert.equal((await call('/api/cron', '', undefined, { authorization: 'Bearer testing' })).status, 200)
 assert.equal((await call('/api/nintendo/disconnect', cookie, {})).status, 200)
 assert.equal((await call('/api/history', cookie)).body, '[]')
 assert.doesNotMatch((await call('/api/library', cookie)).body, /AliceSwitch|testmii/)
+assert.deepEqual(JSON.parse((await call('/api/calendar?month=2026-01', cookie)).body), {
+  first: null,
+  activity: []
+})
 await db.close()

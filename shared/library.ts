@@ -10,6 +10,8 @@ export interface Game {
 }
 
 export interface Activity {
+  gameId?: string
+  image?: string | null
   date: string
   title: string
   minutes: number

@@ -39,7 +39,7 @@ export function parseHistory(payload: unknown) {
     throw Error('Invalid Nintendo response')
   }
   const games: Game[] = []
-  const known = new Map<string, string>()
+  const known = new Map<string, Game[]>()
   for (const row of payload.playHistories) {
     const system = platform(row.platform || row.deviceType)
     if (!system) continue
@@ -48,8 +48,7 @@ export function parseHistory(payload: unknown) {
       throw Error('Incomplete game data')
     }
     const id = String(row.titleId)
-    known.set(id, row.titleName.trim())
-    games.push({
+    const game: Game = {
       id: system + '/' + id,
       title: row.titleName.trim(),
       platform: system,
@@ -58,7 +57,9 @@ export function parseHistory(payload: unknown) {
       played: iso(row.lastPlayedAt),
       days: number(row.totalPlayedDays),
       image: artwork(row.imageUrl)
-    })
+    }
+    games.push(game)
+    known.set(id, [...(known.get(id) || []), game])
   }
   if (!games.length || new Set(games.map((g) => g.id)).size !== games.length)
     throw Error('Empty or duplicate library')
@@ -68,11 +69,27 @@ export function parseHistory(payload: unknown) {
       const date = day.playedDate
       if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Array.isArray(day.dailyPlayHistories)) continue
       for (const row of day.dailyPlayHistories) {
-        const title = known.get(String(row.titleId))
+        const source = row.platform || row.deviceType
+        const system = platform(source)
         const minutes = number(row.totalPlayedMinutes)
-        if (!title || !minutes || (row.platform && !platform(row.platform))) continue
+        if (!minutes || (source && !system)) continue
+        const matches = known.get(String(row.titleId)) || []
+        const game = system
+          ? matches.find((game) => game.platform === system)
+          : matches.length === 1
+            ? matches[0]
+            : undefined
+        const title =
+          game?.title || (typeof row.titleName === 'string' && row.titleName.trim()) || matches[0]?.title
+        if (!title || (!game && !system && !matches.length)) continue
+        const item: Activity = { title, date, minutes }
+        if (game) item.gameId = game.id
+        else if (system && row.titleId) {
+          item.gameId = system + '/' + row.titleId
+          item.image = artwork(row.imageUrl)
+        }
         const list = (daily[date] ??= [])
-        list.push({ title, date, minutes })
+        list.push(item)
       }
     }
   }

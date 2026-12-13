@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { initialize, sync, linkPlayer, scheduled, historyFor, pooledUrl } from '../server/utils/store.ts'
+import {
+  calendarFor,
+  initialize,
+  sync,
+  linkPlayer,
+  scheduled,
+  historyFor,
+  pooledUrl
+} from '../server/utils/store.ts'
 import { SignInRequired } from '../server/utils/nintendo.ts'
 import { unseal } from '../server/utils/vault.ts'
 import { PGlite } from '@electric-sql/pglite'
@@ -113,4 +121,19 @@ test('existing accounts refresh their profile once and retain it on partial upda
   const next = await sync(db, '1', async () => sample('Lake', 51))
   assert.equal(next.games[0]?.minutes, 51)
   assert.equal(next.avatar, profile.avatar)
+})
+
+test('monthly calendar includes archived days beyond the latest 30, scoped to the player', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  await db.exec(`INSERT INTO play_days(player, played, activity)
+    SELECT '1', d::date, jsonb_build_array(jsonb_build_object('title','Lake','date',d::date,'minutes',5))
+    FROM generate_series('2025-12-01'::date,'2026-01-31'::date,'1 day'::interval) d`)
+  assert.equal((await historyFor(db, '1')).length, 30)
+  const old = await calendarFor(db, '1', '2025-12')
+  assert.equal(old.first, '2025-12-01')
+  assert.equal(old.activity.length, 31)
+  assert.equal(old.activity[0]?.date, '2025-12-31')
+  assert.deepEqual(await calendarFor(db, '2', '2025-12'), { first: null, activity: [] })
+  assert.deepEqual(await calendarFor(db, '1', '2025-09'), { first: '2025-12-01', activity: [] })
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Game } from '../../shared/library'
-const props = defineProps<{ game: Game }>()
+const props = defineProps<{ game: Pick<Game, 'image'> }>()
 const broken = ref(false)
 watch(
   () => props.game.image,

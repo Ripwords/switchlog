@@ -43,15 +43,18 @@ export function sampleHistory(games = demo().games) {
     67, 48, 84, 0, 123, 42, 56, 110, 0, 76, 108, 34, 56, 95, 0, 158, 117, 55, 102, 69, 31, 0, 98, 67, 122, 83,
     21, 57, 93, 36
   ]
-  return minutes.flatMap((minutes, i) =>
-    minutes
-      ? [
-          {
-            date: new Date(Date.now() - (i + 1) * 86400000).toISOString().slice(0, 10),
-            title: games[Math.floor(Math.sqrt(i))]!.title,
-            minutes
-          }
-        ]
-      : []
-  )
+  return minutes.flatMap((value, i) => {
+    if (!value) return []
+    const date = new Date(Date.now() - (i + 1) * 86400000).toISOString().slice(0, 10)
+    const primary = Math.floor(Math.sqrt(i))
+    const row = (index: number, minutes: number) => ({
+      date,
+      gameId: games[index]!.id,
+      title: games[index]!.title,
+      minutes
+    })
+    if (i && (value <= 45 || i % 3)) return [row(primary, value)]
+    const other = Math.round(value * 0.32)
+    return [row(primary, value - other), row(primary ? 0 : 1, other)]
+  })
 }

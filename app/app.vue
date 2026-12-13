@@ -32,13 +32,11 @@ const selected = ref<Game>()
 const detailOpen = ref(false)
 const historyOpen = ref(false)
 const changes = computed(() => data.value?.activity || [])
-const day = ref('')
-const activity = computed(() =>
-  day.value ? changes.value.filter((change) => change.date === day.value) : changes.value
-)
-function showActivity(date = '') {
-  day.value = date
-  historyOpen.value = true
+const calendarOpen = ref(false)
+const calendarDay = ref<string>()
+function showCalendar(date?: string) {
+  calendarDay.value = date || changes.value[0]?.date
+  calendarOpen.value = true
 }
 function detail(game: Game) {
   selected.value = game
@@ -138,9 +136,14 @@ onUnmounted(() => clearTimeout(timer))
       <template v-if="!unavailable && (!entry || games.length)">
         <div class="heading">
           <h1>Play overview</h1>
-          <button v-if="games.length" class="control" @click="showActivity()">
-            <UIcon name="i-lucide-history" />Activity
-          </button>
+          <div v-if="games.length" class="overview-actions">
+            <button class="control" aria-label="Play calendar" @click="showCalendar()">
+              <UIcon name="i-lucide-calendar-days" /><span>Calendar</span>
+            </button>
+            <button class="control" aria-label="Activity" @click="historyOpen = true">
+              <UIcon name="i-lucide-history" /><span>Activity</span>
+            </button>
+          </div>
         </div>
         <p v-if="message" class="notice" role="status">{{ message }}</p>
         <template v-if="games.length">
@@ -180,7 +183,7 @@ onUnmounted(() => clearTimeout(timer))
               </button>
             </section>
           </div>
-          <PlayInsights v-model="group" :games="games" :activity="changes" @day="showActivity" />
+          <PlayInsights v-model="group" :games="games" :activity="changes" @day="showCalendar" />
           <div class="toolbar">
             <h2>
               Game library <span>{{ visible.length }}</span>
@@ -274,24 +277,26 @@ onUnmounted(() => clearTimeout(timer))
         </div>
       </template>
     </USlideover>
+    <UModal
+      v-model:open="calendarOpen"
+      title="Play calendar"
+      :ui="{ content: 'max-w-[960px] rounded-2xl', body: 'p-3 sm:p-6' }"
+    >
+      <template #body>
+        <PlayCalendar :initial-day="calendarDay" :games="games" />
+      </template>
+    </UModal>
     <USlideover
       v-model:open="historyOpen"
       title="Activity"
-      :description="
-        day
-          ? date(day) + ' · ' + duration(activity.reduce((sum, item) => sum + item.minutes, 0))
-          : 'Your last 30 recorded play days, as reported by Nintendo.'
-      "
+      description="Your last 30 recorded play days, as reported by Nintendo."
     >
       <template #body>
-        <button v-if="day" class="control" @click="day = ''">
-          <UIcon name="i-lucide-history" />All activity
-        </button>
-        <p v-if="!activity.length">Nintendo hasn’t reported any recent daily activity yet.</p>
+        <p v-if="!changes.length">Nintendo hasn’t reported any recent daily activity yet.</p>
         <dl v-else>
-          <div v-for="(change, index) in activity" :key="index">
+          <div v-for="(change, index) in changes" :key="index">
             <dt>
-              {{ change.title }}<small v-if="!day">{{ date(change.date) }}</small>
+              {{ change.title }}<small>{{ date(change.date) }}</small>
             </dt>
             <dd>{{ duration(change.minutes) }}</dd>
           </div>

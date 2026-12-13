@@ -99,3 +99,24 @@ test('uses only Nintendo profile artwork and keeps play history available when t
   profile = new Response(null, { status: 503 })
   assert.equal((await pull('dummy', fake)).games.length, 2)
 })
+
+test('daily Nintendo activity distinguishes platforms and retains missing library titles', () => {
+  const day = {
+    playedDate: '2026-10-10',
+    dailyPlayHistories: [
+      { ...row, totalPlayedMinutes: 20 },
+      { ...row, platform: 'Nintendo Switch 2', totalPlayedMinutes: 45 },
+      { ...row, titleId: '003', titleName: 'Sky', totalPlayedMinutes: 15 },
+      { ...row, titleId: '004', platform: 'Wii U' }
+    ]
+  }
+  const history = parseHistory({ ...payload, recentPlayHistories: [day] })
+  assert.deepEqual(
+    history.daily[day.playedDate]?.map((item) => [item.gameId, item.title, item.minutes]),
+    [
+      ['Switch/001', 'Dusk', 20],
+      ['Switch 2/001', 'Dusk', 45],
+      ['Switch/003', 'Sky', 15]
+    ]
+  )
+})

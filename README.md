@@ -40,6 +40,14 @@ This is an unofficial integration with the [Nintendo Store Play Activity interfa
 
 Nintendo can change this interface or revoke a session. Live authorization needs verification on a real account. [Nintendo explains](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/) that activity can take a day to appear. The initial history and recent daily breakdown depend on what Nintendo returns. Empty or malformed responses keep the previous snapshot and set a retry delay. A revoked session prompts the player to reconnect.
 
+## Play calendar
+
+Select Calendar beside Play overview or open a day from the daily chart. Each month shows recorded hours, active dates and distinct games. Selecting a date opens that day's games in descending playtime order. The Activity list still covers the latest 30 play days.
+
+Nintendo's [Parental Controls calendar](https://www.nintendo.com/au/support/articles/how-to-check-the-play-time-and-usage-activity/) uses linked consoles. Switchlog reads the signed-in player's [Nintendo Store activity](https://en-americas-support.nintendo.com/app/answers/detail/a_id/68647/), which already includes recent daily totals per title. Each sync saves these records under the dates Nintendo supplied. Switchlog has no access to other console users or family members through this feature.
+
+The authenticated `/api/calendar?month=YYYY-MM` route queries only that player's stored month in Neon. Browsing the calendar never triggers a Nintendo sync. Older saved dates remain accessible as new ones arrive. A blank day means there is no daily record. Lifetime totals cannot reconstruct missing dates. Disconnecting Nintendo removes the entire calendar.
+
 ## Sync and hosting
 
 The daily chart shows the 7 or 30 calendar days ending on Nintendo’s latest recorded play date. Gaps mean no activity was reported. Select a bar to see the daily breakdown. The yearly view groups titles by the first play date in Malaysia time and omits unknown dates. The ring chart counts games by completed hours or by platform. Its segments filter the library.

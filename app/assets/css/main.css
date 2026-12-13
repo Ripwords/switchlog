@@ -804,3 +804,18 @@ form [role='alert'] {
 .toolbar h2 {
   flex-wrap: wrap;
 }
+
+.overview-actions {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .overview-actions button:last-child span:not(.iconify) {
+    display: none;
+  }
+}
+@media (max-width: 365px) {
+  .overview-actions button span:not(.iconify) {
+    display: none;
+  }
+}

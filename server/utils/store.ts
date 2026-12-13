@@ -1,3 +1,4 @@
+import type { CalendarPage } from '../../shared/calendar.ts'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { attachDatabasePool } from '@vercel/functions'
@@ -82,6 +83,18 @@ export async function historyFor(db: Database, id: string): Promise<Activity[]> 
     [id]
   )
   return rows.flatMap((row) => row.activity as Activity[])
+}
+
+export async function calendarFor(db: Database, id: string, month: string): Promise<CalendarPage> {
+  const { rows } = await db.query(
+    `SELECT (SELECT min(played) FROM play_days WHERE player=$1)::text AS first,
+      jsonb_agg(activity ORDER BY played DESC) AS days
+    FROM play_days WHERE player=$1 AND played >= $2::date
+      AND played < $2::date + interval '1 month'`,
+    [id, month + '-01']
+  )
+  const row = rows[0]!
+  return { first: row.first as string | null, activity: (row.days as Activity[][] | null)?.flat() ?? [] }
 }
 
 export async function sync(db: Database, id: string, fetchGames = pull): Promise<Library> {
