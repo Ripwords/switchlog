@@ -176,6 +176,7 @@ function intensity(minutes: number) {
 
 <style scoped>
 .play-calendar {
+  --calendar-outline: #52677c;
   display: grid;
   grid-template-columns: minmax(0, 1.56fr) minmax(0, 1fr);
   gap: 26px;
@@ -229,7 +230,7 @@ h3 {
   cursor: default;
 }
 .calendar-nav button:hover:enabled {
-  background: #f6f6fa;
+  background: var(--tint);
 }
 .month-total {
   flex-wrap: wrap;
@@ -278,20 +279,20 @@ h3 {
   letter-spacing: -0.025em;
 }
 .dates button:disabled {
-  background: #f6f7f9;
-  color: #676f7a;
+  background: var(--subtle);
+  color: var(--dim);
   cursor: default;
 }
 .dates button[aria-pressed='true'] {
   box-shadow:
-    0 0 0 1px white,
-    0 0 0 2.5px #52677c;
+    0 0 0 1px var(--paper),
+    0 0 0 2.5px var(--calendar-outline);
 }
 .dates button:enabled:hover:not([aria-pressed='true']) {
-  box-shadow: inset 0 0 0 1.5px #52677c85;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--calendar-outline) 55%, transparent);
 }
 .dates button:focus-visible {
-  outline: 2px solid #2d4257;
+  outline: 2px solid var(--calendar-outline);
   outline-offset: 2px;
 }
 [data-level='1'] {
@@ -309,6 +310,25 @@ h3 {
 [data-level='4'] {
   background: #99b0c6;
   color: #192e43;
+}
+:global(html.dark .play-calendar) {
+  --calendar-outline: #c4d8f3;
+}
+:global(html.dark .play-calendar [data-level='1']) {
+  background: #242f42;
+  color: #c8d6e9;
+}
+:global(html.dark .play-calendar [data-level='2']) {
+  background: #31445d;
+  color: #e1ecfa;
+}
+:global(html.dark .play-calendar [data-level='3']) {
+  background: #405976;
+  color: #edf4ff;
+}
+:global(html.dark .play-calendar [data-level='4']) {
+  background: #536e90;
+  color: #fff;
 }
 .key {
   justify-content: flex-end;
@@ -363,7 +383,7 @@ h3 {
   height: 4px;
   margin-top: 7px;
   border-radius: 4px;
-  background: #efeff4;
+  background: var(--tint);
 }
 .track i {
   display: block;

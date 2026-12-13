@@ -2,6 +2,8 @@
 
 A private Nintendo Switch and Switch 2 play journal for anyone who registers. Nuxt 4 renders the dashboard. Better Auth handles passwordless sign-in, sessions and rate limiting. Resend delivers one-time sign-in links and account deletion codes. Each player can link one Nintendo Account, browse artwork, see first and last play dates, total minutes and days played, and view Nintendo's most recent 30 recorded play days available in the database.
 
+Switchlog follows your device theme by default. The sun or moon in the header switches between light and dark. To follow your device again, choose **Account settings → Appearance → Use device setting**. Your choice stays in this browser.
+
 ## Install Switchlog
 
 Open the HTTPS site and choose **Install Switchlog** in the footer when your browser offers installation. On iPhone, use Safari’s **Share → Add to Home Screen**. Activity groups the last 30 recorded play days by date. Tap a date to open it in the calendar.

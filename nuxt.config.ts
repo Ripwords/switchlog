@@ -37,7 +37,8 @@ export default defineNuxtConfig({
       ]
     }
   },
-  ui: { fonts: false, colorMode: false },
+  ui: { fonts: false },
+  colorMode: { preference: 'system', fallback: 'light', storageKey: 'switchlog-theme' },
   css: ['@fontsource-variable/geist/index.css', '~/assets/css/main.css'],
   app: {
     head: {
@@ -46,7 +47,6 @@ export default defineNuxtConfig({
       viewport: 'width=device-width, initial-scale=1, viewport-fit=cover',
       meta: [
         { name: 'robots', content: 'noindex,nofollow' },
-        { name: 'theme-color', content: '#ffffff' },
         { name: 'apple-mobile-web-app-title', content: 'Switchlog' }
       ],
       link: [

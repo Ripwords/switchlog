@@ -72,7 +72,7 @@ const edition = /\s+[–—-]\s+(Nintendo Switch 2 Edition)$/i
 
 <style scoped>
 :global(.activity-panel [data-slot='body']) {
-  background: #f6f7f9;
+  background: var(--subtle);
 }
 :global(.activity-header) {
   position: relative;
@@ -84,7 +84,7 @@ const edition = /\s+[–—-]\s+(Nintendo Switch 2 Edition)$/i
   inset: 0;
   z-index: -1;
   background: url('/controls.svg') right center / 235px auto;
-  opacity: 0.1;
+  opacity: var(--pattern-opacity);
   mask-image: linear-gradient(90deg, transparent 35%, black 87%, transparent);
 }
 .activity-summary {
@@ -142,7 +142,7 @@ li {
   padding: 12px 0;
 }
 li + li {
-  border-top: 1px solid #eeeef2;
+  border-top: 1px solid var(--stroke);
 }
 .cover {
   width: clamp(38px, 11vw, 46px);
@@ -162,7 +162,7 @@ li small {
   color: var(--dim);
 }
 li > span:last-child {
-  color: #505562;
+  color: var(--secondary-ink);
   font-size: 13px;
   font-weight: 560;
   white-space: nowrap;

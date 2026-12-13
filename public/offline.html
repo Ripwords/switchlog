@@ -4,10 +4,43 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Switchlog · Offline</title>
+    <script>
+      let preference
+      try {
+        preference = localStorage.getItem('switchlog-theme')
+      } catch {}
+      const dark =
+        preference === 'dark' ||
+        (preference !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+      document.documentElement.classList.toggle('dark', dark)
+    </script>
     <style>
-      body {
+      html {
+        min-height: 100%;
         background: #fafafb;
         color: #191a20;
+        --pattern-opacity: 0.15;
+      }
+      html.dark {
+        color-scheme: dark;
+        background: #0f111b;
+        color: #f2f3fa;
+        --pattern-opacity: 0.26;
+      }
+      body::before {
+        content: '';
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        background: url('/controls.svg') center top;
+        opacity: var(--pattern-opacity);
+        mask-image: linear-gradient(90deg, black, transparent 38%, transparent 62%, black);
+      }
+      .dark p {
+        color: #abb1c5;
+      }
+
+      body {
         font:
           16px/1.5 system-ui,
           sans-serif;

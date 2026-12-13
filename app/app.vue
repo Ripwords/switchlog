@@ -2,6 +2,11 @@
 import type { Game } from '../shared/library'
 
 import { duration, type Breakdown } from '../shared/insights'
+const colorMode = useColorMode()
+useHead(() => ({
+  meta: [{ name: 'theme-color', content: colorMode.value === 'dark' ? '#191c29' : '#ffffff' }]
+}))
+
 const group = shallowRef<Breakdown | null>(null)
 const { data, error, refresh, status } = await useFetch('/api/library', { retry: 0 })
 const games = computed(() => data.value?.games || [])
@@ -147,6 +152,7 @@ onUnmounted(() => {
             <UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': status === 'pending' }" />
           </button>
         </div>
+        <UColorModeButton class="theme-toggle" />
         <PlayerMenu
           v-if="data?.name && data.state !== 'demo'"
           :name="data.name"

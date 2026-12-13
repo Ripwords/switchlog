@@ -144,6 +144,8 @@ for (const cookies of ['', 'analytics=unrelated']) {
   const guest = await call('/', cookies)
   assert.equal(guest.status, 200)
   assert.match(guest.body, /Sign in to Switchlog/)
+  assert.match(guest.body, /switchlog-theme/)
+  assert.match(guest.body, /theme-toggle/)
   assert.match(guest.body, /Email me a sign-in link/)
   assert.doesNotMatch(guest.body, /Switchlog password|re_test|login@switchlog.example/)
   assert.match(guest.body, /href="\/favicon.svg"/)

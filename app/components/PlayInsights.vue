@@ -198,7 +198,7 @@ function changeGrouping(key: keyof typeof breakdowns) {
 }
 .segments {
   padding: 3px;
-  background: #f2f2f6;
+  background: var(--tint);
   border-radius: 9px;
   gap: 2px;
 }
@@ -211,7 +211,7 @@ function changeGrouping(key: keyof typeof breakdowns) {
 }
 .segments button[aria-pressed='true'] {
   color: var(--ink);
-  background: white;
+  background: var(--paper);
   box-shadow: 0 1px 3px #2320501f;
 }
 .reading {
@@ -278,10 +278,10 @@ function changeGrouping(key: keyof typeof breakdowns) {
   background: linear-gradient(#fb4959, #ff8b81);
 }
 .column.active {
-  background: #ffeef0;
+  background: var(--accent-soft);
 }
 .column.active i {
-  background: #d9233d;
+  background: var(--ui-primary);
 }
 .breakdown {
   margin-top: 18px;
@@ -330,7 +330,7 @@ function changeGrouping(key: keyof typeof breakdowns) {
 }
 .legend button:hover,
 .legend button[aria-pressed='true'] {
-  background: #f2f2f6;
+  background: var(--tint);
 }
 .legend button:disabled {
   opacity: 0.6;

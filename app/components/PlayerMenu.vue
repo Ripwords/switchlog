@@ -6,6 +6,7 @@ function calendar() {
   emit('calendar')
 }
 defineProps<{ name: string; linked: boolean; avatar?: string | null }>()
+const colorMode = useColorMode()
 const failedImage = ref('')
 const open = ref(false)
 const removing = ref(false)
@@ -69,6 +70,14 @@ function settings() {
   <USlideover v-model:open="open" title="Account settings" :description="name">
     <template #body>
       <div class="account">
+        <label>
+          Appearance
+          <select v-model="colorMode.preference" class="control">
+            <option value="system">Use device setting</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
         <button class="control" :disabled="busy" @click="action('logout')">Sign out</button>
         <button v-if="linked" class="control" :disabled="busy" @click="calendar">
           Calendar and Extended History

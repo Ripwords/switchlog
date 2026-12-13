@@ -247,7 +247,7 @@ form p {
 a,
 .secondary-action {
   font-weight: 550;
-  color: #39546f;
+  color: var(--link);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
