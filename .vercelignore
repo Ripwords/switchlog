@@ -1,0 +1,7 @@
+.data
+*.log
+.env*
+tests
+scripts
+README.md
+preview.html

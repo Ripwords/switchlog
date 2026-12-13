@@ -1,0 +1,279 @@
+<script setup lang="ts">
+import type { Game } from '../shared/library'
+
+const { data, error, refresh, status } = await useFetch('/api/library', { retry: 0 })
+const games = computed(() => data.value?.games || [])
+const entry = computed(() => ['guest', 'unlinked', 'reconnect'].includes(data.value?.state || ''))
+const total = computed(() => games.value.reduce((sum, g) => sum + g.minutes, 0))
+const average = computed(() => Math.round(total.value / (games.value.length || 1)))
+const byTime = (a: Game, b: Game) => (b.minutes ?? -1) - (a.minutes ?? -1)
+const top = computed(() => [...games.value].sort(byTime).slice(0, 3))
+const mode = ref<'grid' | 'list'>('grid')
+const query = ref('')
+const sort = ref('Recent')
+const visible = computed(() => {
+  const filtered = games.value.filter((g) => g.title.toLowerCase().includes(query.value.trim().toLowerCase()))
+  if (sort.value === 'Most played') return filtered.sort(byTime)
+  if (sort.value === 'Title A–Z') return filtered.sort((a, b) => a.title.localeCompare(b.title, 'en'))
+  return filtered.sort((a, b) => (b.played || '').localeCompare(a.played || ''))
+})
+const selected = ref<Game>()
+const detailOpen = ref(false)
+const historyOpen = ref(false)
+const {
+  data: changes,
+  error: historyError,
+  status: historyStatus,
+  execute: loadChanges
+} = useFetch('/api/history', { immediate: false, server: false })
+function history() {
+  historyOpen.value = true
+  loadChanges()
+}
+function detail(game: Game) {
+  selected.value = game
+  detailOpen.value = true
+}
+const dates = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'Asia/Kuala_Lumpur' })
+const timestamp = new Intl.DateTimeFormat('en-GB', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'Asia/Kuala_Lumpur'
+})
+function date(value: string | null) {
+  return value ? dates.format(new Date(value)) : 'Unknown'
+}
+function duration(value: number | null) {
+  if (value === null) return 'Unreported'
+  return [
+    value >= 60 && Math.floor(value / 60).toLocaleString('en-US') + 'h',
+    (value < 60 || value % 60 !== 0) && (value % 60) + 'm'
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+const message = computed(() => {
+  if (error.value) return 'The library is unavailable. Please try again shortly.'
+  switch (data.value?.state) {
+    case 'unconfigured':
+      return 'Switchlog is waiting for database and sign-in configuration.'
+    case 'failed':
+      return 'Nintendo refresh failed. Visits can retry after 15 minutes.'
+    case 'syncing':
+      return 'Checking Nintendo for new playtime…'
+    default:
+      return ''
+  }
+})
+const lastSync = computed(() => {
+  if (data.value?.state === 'demo') return 'Sample library'
+  if (status.value === 'pending') return 'Checking…'
+  if (!data.value?.synced) return 'Awaiting first sync'
+  return 'Synced ' + timestamp.format(new Date(data.value.synced)) + ' MYT'
+})
+const toast = useToast()
+async function check() {
+  const before = data.value?.synced
+  await refresh()
+  const interval = data.value?.windowMinutes ?? 360
+  const windowLabel = interval % 60 ? interval + ' minutes' : interval / 60 + ' hours'
+  if (!message.value)
+    toast.add({
+      title: before === data.value?.synced ? 'Library is up to date' : 'Playtimes updated',
+      description: 'Visits refresh Nintendo playtime after ' + windowLabel + '.',
+      icon: 'i-lucide-circle-check'
+    })
+}
+let timer: ReturnType<typeof setTimeout> | undefined
+onMounted(() => {
+  watch(
+    () => [data.value?.state, status.value],
+    () => {
+      clearTimeout(timer)
+      if (data.value?.state === 'syncing' && status.value === 'success')
+        timer = setTimeout(() => refresh(), 3000)
+    },
+    { immediate: true }
+  )
+})
+onUnmounted(() => clearTimeout(timer))
+</script>
+
+<template>
+  <UApp>
+    <header class="mast">
+      <div class="wrap mast-inner">
+        <a class="brand" href="/"><img src="/mark.svg" alt="" width="34" height="34" />Switchlog</a>
+        <div v-if="!entry" class="sync">
+          <span v-if="!message && data?.synced" class="dot" />
+          {{ lastSync }}
+          <button
+            v-if="data?.state !== 'demo' && data?.state !== 'unconfigured'"
+            aria-label="Check for updates"
+            title="Check for updates"
+            :disabled="status === 'pending'"
+            @click="check"
+          >
+            <UIcon name="i-lucide-refresh-cw" :class="{ 'animate-spin': status === 'pending' }" />
+          </button>
+        </div>
+        <PlayerMenu
+          v-if="data?.name && data.state !== 'demo'"
+          :name="data.name"
+          :linked="data.state !== 'unlinked'"
+        />
+      </div>
+    </header>
+    <main class="wrap">
+      <Entry v-if="entry" :guest="data?.state === 'guest'" :reconnect="data?.state === 'reconnect'" />
+      <template v-if="!entry || games.length">
+        <div class="heading">
+          <h1>Play overview</h1>
+          <button v-if="games.length" class="control" @click="history">
+            <UIcon name="i-lucide-history" />Activity
+          </button>
+        </div>
+        <p v-if="message" class="notice" role="status">{{ message }}</p>
+        <template v-if="games.length">
+          <div class="summary">
+            <section class="hero">
+              <div class="kicker"><UIcon name="i-lucide-clock-3" />Total playtime</div>
+              <div class="total">
+                {{ Math.floor(total / 60).toLocaleString('en-US') }}<small>h</small> {{ total % 60
+                }}<small>m</small>
+              </div>
+              <div class="secondary">
+                <div>
+                  <strong>{{ games.length }}</strong
+                  ><span>Games played</span>
+                </div>
+                <div>
+                  <strong>{{ duration(average) }}</strong
+                  ><span>Avg. per game</span>
+                </div>
+              </div>
+            </section>
+            <section class="ranking">
+              <h2>Most played</h2>
+              <button v-for="(game, index) in top" :key="game.id" @click="detail(game)">
+                <Cover :game="game" />
+                <span class="rank-main">
+                  <span class="rank-row"
+                    ><b>{{ game.title }}</b
+                    ><span>{{ duration(game.minutes) }}</span></span
+                  >
+                  <span class="bar"
+                    ><i
+                      :class="'bar-' + index"
+                      :style="{ width: ((game.minutes || 0) / (top[0]?.minutes || 1)) * 100 + '%' }"
+                  /></span>
+                </span>
+              </button>
+            </section>
+          </div>
+          <div class="toolbar">
+            <h2>
+              Game library <span>{{ visible.length }}</span>
+            </h2>
+            <label class="control search">
+              <UIcon name="i-lucide-search" />
+              <input v-model="query" type="search" placeholder="Search games" aria-label="Search games" />
+            </label>
+            <label class="control sort">
+              <UIcon name="i-lucide-arrow-down-wide-narrow" />
+              <select v-model="sort" aria-label="Sort games">
+                <option value="Recent">Last played</option>
+                <option>Most played</option>
+                <option>Title A–Z</option>
+              </select>
+              <UIcon name="i-lucide-chevron-down" />
+            </label>
+            <div class="switcher">
+              <button aria-label="Grid view" :aria-pressed="mode === 'grid'" @click="mode = 'grid'">
+                <UIcon name="i-lucide-layout-grid" />
+              </button>
+              <button aria-label="List view" :aria-pressed="mode === 'list'" @click="mode = 'list'">
+                <UIcon name="i-lucide-list" />
+              </button>
+            </div>
+          </div>
+          <div class="library" :class="mode === 'list' ? 'rows' : 'tiles'">
+            <button v-for="game in visible" :key="game.id" class="game" @click="detail(game)">
+              <Cover :game="game" />
+              <b>{{ game.title }}</b>
+              <span class="playtime"><UIcon name="i-lucide-clock-3" />{{ duration(game.minutes) }}</span>
+              <span class="played">{{ date(game.played) }}</span>
+            </button>
+          </div>
+          <div v-if="!visible.length" class="empty">
+            <h2>No matching games</h2>
+            <button class="control" @click="query = ''">Clear search</button>
+          </div>
+        </template>
+        <div v-else class="empty">
+          <UIcon name="i-lucide-gamepad-2" />
+          <h2>Waiting for playtimes</h2>
+        </div>
+      </template>
+      <footer>
+        <span>{{
+          data?.state === 'demo' ? 'Local preview with sample data' : 'Nintendo Switch · Times in MYT'
+        }}</span>
+        <span v-if="data?.updated">Nintendo updated {{ date(data.updated) }}</span>
+        <span v-else>Switchlog</span>
+      </footer>
+    </main>
+    <USlideover
+      v-model:open="detailOpen"
+      :title="selected?.title || 'Game details'"
+      :description="selected?.platform === 'Switch 2' ? 'Nintendo Switch 2' : 'Nintendo Switch'"
+    >
+      <template #body>
+        <div v-if="selected" class="detail">
+          <Cover :game="selected" />
+          <dl>
+            <div>
+              <dt>Playtime</dt>
+              <dd>{{ duration(selected.minutes) }}</dd>
+            </div>
+            <div>
+              <dt>First played</dt>
+              <dd>{{ date(selected.first) }}</dd>
+            </div>
+            <div v-if="selected.days !== null">
+              <dt>Days played</dt>
+              <dd>{{ selected.days }}</dd>
+            </div>
+            <div>
+              <dt>Last played</dt>
+              <dd>{{ date(selected.played) }}</dd>
+            </div>
+            <div v-if="selected.minutes !== null && total">
+              <dt>Share of playtime</dt>
+              <dd>{{ ((100 * selected.minutes) / total).toFixed(1) }}%</dd>
+            </div>
+          </dl>
+        </div>
+      </template>
+    </USlideover>
+    <USlideover
+      v-model:open="historyOpen"
+      title="Activity"
+      description="Your last 30 recorded play days, as reported by Nintendo."
+    >
+      <template #body>
+        <p v-if="historyStatus === 'pending'">Loading activity…</p>
+        <p v-else-if="historyError">Couldn’t load activity. Reopen this panel to retry.</p>
+        <p v-else-if="!changes?.length">Nintendo hasn’t reported any recent daily activity yet.</p>
+        <dl v-else>
+          <div v-for="(change, index) in changes" :key="index">
+            <dt>
+              {{ change.title }}<small>{{ date(change.date) }}</small>
+            </dt>
+            <dd>{{ duration(change.minutes) }}</dd>
+          </div>
+        </dl>
+      </template>
+    </USlideover>
+  </UApp>
+</template>

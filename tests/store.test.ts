@@ -1,0 +1,90 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { initialize, sync, linkPlayer, scheduled, historyFor } from '../server/utils/store.ts'
+import { SignInRequired } from '../server/utils/nintendo.ts'
+import { unseal } from '../server/utils/vault.ts'
+import { PGlite } from '@electric-sql/pglite'
+
+process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
+async function setup() {
+  const db = new PGlite()
+  await db.exec('CREATE TABLE "user" (id text PRIMARY KEY); INSERT INTO "user" VALUES (1),(2),(3)')
+  await initialize(db)
+  await linkPlayer(db, '1', 'alice', 'private-one')
+  return db
+}
+
+function sample(title: string, minutes = 25) {
+  return {
+    games: [{ title, id: '1', minutes, platform: 'Switch', days: 1, first: null, played: null, image: null }],
+    daily: { '2026-01-01': [{ title, minutes, date: '2026-01-01' }] },
+    updated: null
+  }
+}
+
+test('Postgres lease, rolling window, daily corrections, failure backoff and recovery', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  let count = 0
+  let minutes = 25
+  const source = async () => {
+    count++
+    return sample('Lake', minutes)
+  }
+  const expire = () => db.query("UPDATE players SET synced=now()-interval '2 days'")
+  const first = await Promise.all(Array.from({ length: 7 }, () => sync(db, '1', source)))
+  assert.equal(count, 1)
+  assert.ok(first.some((x) => x.state === 'ready'))
+  assert.equal((await sync(db, '1', source)).games[0]!.minutes, 25)
+  assert.equal(count, 1)
+  await expire()
+  await sync(db, '1', source)
+  assert.equal(count, 2)
+  assert.equal((await historyFor(db, '1')).length, 1)
+  await expire()
+  const failed = await sync(db, '1', async () => {
+    throw Error('offline')
+  })
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.games[0]!.minutes, 25)
+  await sync(db, '1', source)
+  assert.equal(count, 2)
+  await db.query(
+    "UPDATE players SET retry_after=now()-interval '1 minute', lease_until=now()-interval '1 minute'"
+  )
+  minutes = 65
+  assert.equal((await sync(db, '1', source)).games[0]!.minutes, 65)
+  assert.deepEqual(await historyFor(db, '1'), [{ minutes, date: '2026-01-01', title: 'Lake' }])
+})
+
+test('players have separate libraries, credentials, refresh windows and history', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  await assert.rejects(linkPlayer(db, '2', 'alice', 'stolen'))
+  await assert.rejects(linkPlayer(db, '1', 'other', 'replacement'))
+  await linkPlayer(db, '2', 'bob', 'private-two')
+  const encrypted = String(
+    (await db.query('SELECT credential FROM players WHERE id=$1', ['1'])).rows[0]!.credential
+  )
+  assert.ok(!encrypted.includes('private-one'))
+  assert.throws(() => unseal(encrypted, '2'))
+  assert.equal((await sync(db, '3')).state, 'unlinked')
+  const pull = async (key: string) => sample(key === 'private-one' ? 'First' : 'Second')
+  await sync(db, '1', pull)
+  assert.equal((await scheduled(db, pull)).checked, 1)
+  assert.equal((await scheduled(db, pull)).checked, 0)
+  assert.equal((await historyFor(db, '1'))[0]!.title, 'First')
+  assert.equal((await historyFor(db, '2'))[0]!.title, 'Second')
+  await db.query("UPDATE players SET synced=null WHERE id='2'")
+  const revoked = async () => {
+    throw new SignInRequired()
+  }
+  assert.equal((await scheduled(db, revoked)).reconnect, 1)
+  assert.equal((await sync(db, '2', pull)).state, 'reconnect')
+  await linkPlayer(db, '2', 'bob', 'private-two')
+  assert.equal((await sync(db, '2', pull)).state, 'ready')
+  await db.query("DELETE FROM players WHERE id='1'")
+  assert.deepEqual(await historyFor(db, '1'), [])
+  assert.equal((await historyFor(db, '2')).length, 1)
+})
