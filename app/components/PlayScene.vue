@@ -5,6 +5,7 @@ import { createScene } from '../utils/play-scenes'
 
 const props = defineProps<{ fact: PlayFact; top: Game[]; animate: boolean }>()
 const canvas = ref<HTMLCanvasElement>()
+const colorMode = useColorMode()
 const covers = computed(() =>
   props.fact.game ? [props.fact.game] : props.fact.theme === 'favorites' ? props.top : []
 )
@@ -20,13 +21,13 @@ function update() {
   timer = setInterval(() => frame?.(++tick / 12), 1000 / 12)
 }
 function draw() {
-  tick = props.animate ? 0 : 12
-  frame = createScene(canvas.value!, props.fact)
+  if (!frame) tick = props.animate ? 0 : 12
+  frame = createScene(canvas.value!, props.fact, colorMode.value === 'dark')
   frame?.(tick / 12)
   update()
 }
 onMounted(draw)
-watch(() => props.fact, draw)
+watch([() => props.fact, () => colorMode.value], draw)
 watch(() => props.animate, update)
 onBeforeUnmount(() => clearInterval(timer))
 </script>
@@ -71,8 +72,8 @@ canvas {
     0 8px 14px #100a2f66,
     0 0 0 2px #ffffff54;
   transform: rotate(5deg);
-  background: #251c4b;
-  color: #dcbde2;
+  background: var(--paper);
+  color: var(--secondary-ink);
 }
 .trio :deep(.cover) {
   width: 32%;

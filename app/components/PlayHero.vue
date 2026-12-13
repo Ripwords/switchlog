@@ -1,22 +1,33 @@
 <script setup lang="ts">
 import type { Activity, Game } from '../../shared/library'
 import { duration } from '../../shared/insights'
-import { factForTurn, playFacts, shuffleThemes } from '../../shared/play-facts'
+import { createShuffle, gameFact, playFacts } from '../../shared/play-facts'
 
 const props = defineProps<{ total: number; games: Game[]; top: Game[]; activity: Activity[] }>()
 const emit = defineEmits<{ select: [game: Game] }>()
 const root = ref<HTMLElement>()
-// Nuxt serializes the initial draw so hydration shows the same fact as SSR.
-const order = useState('play-fact-order', shuffleThemes)
-const seed = useState('play-game-start', () => Math.random())
-const facts = computed(() =>
-  playFacts(props.total, props.top, props.games.length, props.activity).sort(
-    (a, b) => order.value.indexOf(a.theme) - order.value.indexOf(b.theme)
-  )
-)
+const facts = computed(() => playFacts(props.total, props.top, props.games.length, props.activity))
 const played = computed(() => props.games.filter((game) => game.minutes > 0))
+const drawFact = createShuffle()
+const drawGame = createShuffle()
+const seed = useState('play-fact-start', () => Math.random())
 const turn = ref(0)
-const fact = computed(() => factForTurn(facts.value, played.value, props.total, turn.value, seed.value))
+const selected = ref(drawFact(facts.value.length, seed.value))
+const fact = computed(() => {
+  const games = played.value
+  if (turn.value % 2 && games.length) {
+    // Vary the fact when the same game comes around on the next pass.
+    const pass = Math.floor(turn.value / (2 * games.length))
+    const variant = selected.value + Math.floor(seed.value * 1000) + pass
+    return gameFact(games[selected.value % games.length]!, props.total, variant)
+  }
+  return facts.value[selected.value % facts.value.length]!
+})
+function advance() {
+  turn.value++
+  selected.value =
+    turn.value % 2 && played.value.length ? drawGame(played.value.length) : drawFact(facts.value.length)
+}
 const average = computed(() => Math.round(props.total / props.games.length))
 const paused = ref(false)
 const reduced = ref(false)
@@ -54,7 +65,7 @@ onBeforeUnmount(() => {
 })
 watch([playing, turn], ([active], _, cleanup) => {
   if (!active) return
-  const timer = setTimeout(() => turn.value++, 10000)
+  const timer = setTimeout(advance, 10000)
   cleanup(() => clearTimeout(timer))
 })
 </script>
@@ -108,8 +119,8 @@ watch([playing, turn], ([active], _, cleanup) => {
         >
           <UIcon :name="paused ? 'i-lucide-play' : 'i-lucide-pause'" />
         </button>
-        <button aria-label="Next playtime fact" title="Next playtime fact" @click="turn++">
-          <UIcon name="i-lucide-shuffle" />
+        <button aria-label="Next playtime fact" title="Next playtime fact" @click="advance">
+          <UIcon name="i-lucide-chevron-right" />
         </button>
       </div>
     </div>
@@ -123,13 +134,33 @@ watch([playing, turn], ([active], _, cleanup) => {
   overflow: hidden;
   min-width: 0;
   container-type: inline-size;
-  color: #fff;
-  background: #14112c;
+  --sky: #eef3ff;
+  --haze: #eef3ffc9;
+  --shade: #ebf0ff88;
+  --copy: #404665;
+  --emphasis: #953250;
+  --rule: #31356226;
+  --buttons: #ffffffed;
+  --hover: #30345c12;
+  color: #1e2342;
+  background: var(--sky);
+  box-shadow: inset 0 0 0 1px var(--rule);
   border-radius: 19px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 26px 30px;
+}
+html.dark .hero {
+  --sky: #14112c;
+  --haze: #14112cb8;
+  --shade: #110e29c9;
+  --copy: #e0deef;
+  --emphasis: #ffe397;
+  --rule: #ffffff38;
+  --buttons: #0f0d27df;
+  --hover: #ffffff1f;
+  color: white;
 }
 .art {
   position: absolute;
@@ -145,8 +176,8 @@ watch([playing, turn], ([active], _, cleanup) => {
   z-index: -1;
   pointer-events: none;
   background:
-    linear-gradient(90deg, #14112c 40%, #14112cb8 54%, transparent 70%),
-    linear-gradient(0deg, #110e29c9, transparent 32%);
+    linear-gradient(90deg, var(--sky) 40%, var(--haze) 54%, transparent 70%),
+    linear-gradient(0deg, var(--shade), transparent 32%);
 }
 .kicker,
 .baseline,
@@ -160,7 +191,7 @@ watch([playing, turn], ([active], _, cleanup) => {
   gap: 7px;
   font-size: 14px;
   font-weight: 520;
-  color: #e8e6ff;
+  color: var(--copy);
 }
 .kicker .iconify {
   font-size: 17px;
@@ -188,7 +219,7 @@ watch([playing, turn], ([active], _, cleanup) => {
   min-height: 4.35em;
   font-size: clamp(15px, 2.6cqw, 17px);
   line-height: 1.42;
-  color: #e0deef;
+  color: var(--copy);
   margin-bottom: 15px;
 }
 .story {
@@ -202,7 +233,7 @@ watch([playing, turn], ([active], _, cleanup) => {
 }
 .story strong {
   font-weight: 650;
-  color: #ffe397;
+  color: var(--emphasis);
 }
 .title {
   max-width: 100%;
@@ -210,7 +241,7 @@ watch([playing, turn], ([active], _, cleanup) => {
   font-weight: 620;
   gap: 3px;
   margin-bottom: 2px;
-  color: white;
+  color: inherit;
 }
 .title span {
   overflow: hidden;
@@ -230,11 +261,11 @@ watch([playing, turn], ([active], _, cleanup) => {
 }
 .stat + .stat {
   padding-left: 20px;
-  border-left: 1px solid #ffffff38;
+  border-left: 1px solid var(--rule);
 }
 .stat span {
   font-size: 12px;
-  color: #d6d4e2;
+  color: var(--copy);
 }
 .stat strong {
   font-size: 21px;
@@ -244,8 +275,8 @@ watch([playing, turn], ([active], _, cleanup) => {
 }
 .controls {
   margin-left: auto;
-  background: #0f0d27bf;
-  border: 1px solid #ffffff40;
+  background: var(--buttons);
+  border: 1px solid var(--rule);
   border-radius: 99px;
 }
 .controls button {
@@ -256,11 +287,11 @@ watch([playing, turn], ([active], _, cleanup) => {
   font-size: 17px;
 }
 .controls button:hover {
-  background: #ffffff1f;
+  background: var(--hover);
 }
 .controls button:focus-visible,
 .title:focus-visible {
-  outline-color: #ffe397;
+  outline-color: var(--emphasis);
 }
 .illustration-enter-active,
 .illustration-leave-active {
@@ -320,7 +351,7 @@ watch([playing, turn], ([active], _, cleanup) => {
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(transparent 45%, #14112c 98%);
+    background: linear-gradient(transparent 45%, var(--sky) 98%);
   }
   .caption {
     width: 100%;

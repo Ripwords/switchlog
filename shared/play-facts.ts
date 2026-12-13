@@ -141,24 +141,29 @@ export function gameFact(game: Game, total: number, variant: number): PlayFact {
   return { theme: 'game', game, ...choices[variant % choices.length]! }
 }
 
-// Interleave the shuffled comparisons with every played title before repeating.
-export function factForTurn(facts: PlayFact[], played: Game[], total: number, turn: number, seed: number) {
-  const round = Math.floor(turn / 2)
-  if (played.length && turn % 2) {
-    const index = (Math.floor(seed * played.length) + round) % played.length
-    const variant = index + Math.floor(seed * 1000) + Math.floor(round / played.length)
-    return gameFact(played[index]!, total, variant)
+// Draw without replacement. Only the first comparison needs a serialized
+// random value for SSR. Keep the rest of each pool local to this dashboard.
+export function createShuffle() {
+  let remaining: number[] = []
+  let size = 0
+  let last = -1
+  return (count: number, roll = Math.random()) => {
+    if (count < 1) throw new RangeError('Cannot draw from an empty pool')
+    let available = remaining.length
+    if (!available || size !== count) {
+      remaining = Array.from({ length: count }, (_, index) => index)
+      available = size = count
+      // Exclude the previous draw at the boundary, then return it to the pool.
+      if (count > 1 && last >= 0 && last < count) {
+        remaining[last] = count - 1
+        remaining[count - 1] = last
+        available--
+      }
+    }
+    const index = Math.floor(roll * available)
+    last = remaining[index]!
+    remaining[index] = remaining[remaining.length - 1]!
+    remaining.pop()
+    return last
   }
-  return facts[round % facts.length]!
-}
-
-export function shuffleThemes(): Theme[] {
-  const order = [...themes]
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    const other = order[j]!
-    order[j] = order[i]!
-    order[i] = other
-  }
-  return order
 }

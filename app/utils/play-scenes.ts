@@ -1,6 +1,16 @@
 import type { PlayFact } from '../../shared/play-facts'
 
-const skies = {
+const daySkies = {
+  rail: ['#80caf4', '#a8e1f7', '#fff0c2', '#fff7dd'],
+  cinema: ['#9bcffa', '#c7ddff', '#ffdfde', '#ffe4bd'],
+  orbit: ['#687fdc', '#8ab7fb', '#a7eaff', '#dbf8ff'],
+  music: ['#a4d7ff', '#c3e4ff', '#ffe0eb', '#ffe2bf'],
+  favorites: ['#b9c3ff', '#ffdaf3', '#ffe5ce', '#fff3cc'],
+  game: ['#93cef7', '#c8e6ff', '#e6e2ff', '#ffdeef'],
+  peak: ['#88d5f7', '#bdeef9', '#fff0ce', '#ffd8b1']
+}
+
+const nightSkies = {
   rail: ['#302458', '#c65789', '#ffad73', '#ffdc92'],
   cinema: ['#181538', '#402a76', '#b24280', '#fa7367'],
   orbit: ['#100e2d', '#231b52', '#533993', '#ab79da'],
@@ -12,11 +22,12 @@ const skies = {
 
 // One low-resolution stage per fact. Paint scenery once, then restore it
 // before each animation frame. All geometry is in the same 200 × 144 space.
-export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
+export function createScene(canvas: HTMLCanvasElement, fact: PlayFact, night: boolean) {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   const { theme } = fact
-  const sky = skies[theme]
+  const sky = (night ? nightSkies : daySkies)[theme]
+  const mountains = night ? ['#a45378', '#673d72', '#342a59'] : ['#91bdce', '#66abb4', '#478b9e']
   let seed = 77
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const rect = (x: number, y: number, w: number, h: number, color: string) => {
@@ -37,9 +48,11 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
   sky.forEach((color, i) => gradient.addColorStop(i / 3, color))
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, 200, 144)
-  const dark = '#100e29',
-    cream = '#fff2bd'
-  for (let i = 0; i < 160; i++) rect(random() * 200, random() * 95, 1, 1, i % 4 ? '#ffffff55' : cream)
+  const dark = night ? '#100e29' : '#374972'
+  const cream = night ? '#fff2bd' : '#fffceb'
+  if (night || theme === 'orbit') {
+    for (let i = 0; i < 160; i++) rect(random() * 200, random() * 95, 1, 1, i % 4 ? '#ffffff55' : cream)
+  }
   const star = (x: number, y: number, r: number, color: string) => {
     rect(x - r, y, 2 * r + 1, 1, color)
     rect(x, y - r, 1, 2 * r + 1, color)
@@ -59,15 +72,21 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
   }
   function horizon(x: number, y: number) {
     disc(x, y, 30, '#ffb76542')
-    disc(x, y, 23, '#ffe49c')
+    disc(x, y, 23, night ? '#ffe49c' : '#fff5bc')
     for (let i = 0; i < 50; i++)
-      rect(random() * 200, 26 + random() * 50, 4 + random() * 26, 1 + random(), '#ffd1a544')
+      rect(
+        random() * 200,
+        26 + random() * 50,
+        4 + random() * 26,
+        1 + random(),
+        night ? '#ffd1a544' : '#ffffff66'
+      )
     for (let j = 0; j < 3; j++) {
       let drift = 0
       for (let i = 0; i < 200; i++) {
         drift += (random() - 0.5) * 2
         const high = Math.round(74 + j * 12 + drift + 9 * Math.sin(i / 19 + j * 4) + 6 * Math.cos(i / 11 - j))
-        rect(i, high, 1, 144 - high, ['#a45378', '#673d72', '#342a59'][j]!)
+        rect(i, high, 1, 144 - high, mountains[j]!)
       }
     }
   }
@@ -86,15 +105,15 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
     for (let i = 0; i < 50; i++) {
       const x = random() * 200,
         h = 8 + random() * 21
-      for (let a = 0; a < h; a++) rect(x - a / 5, 144 - h + a, 1 + a * 0.4, 1, dark)
+      for (let a = 0; a < h; a++) rect(x - a / 5, 144 - h + a, 1 + a * 0.4, 1, night ? dark : '#376e7d')
     }
   } else if (theme === 'cinema') {
-    city(86, '#51265a', '#ffa166')
-    city(106, '#20173e', '#ae639b')
+    city(86, night ? '#51265a' : '#bc9cbb', night ? '#ffa166' : '#fff0db')
+    city(106, night ? '#20173e' : '#847fa6', night ? '#ae639b' : '#efd8ed')
     // Rooftop neon letters on a stepped art deco facade.
     rect(68, 60, 110, 84, dark)
-    rect(76, 51, 94, 93, '#602950')
-    rect(83, 42, 80, 102, '#321538')
+    rect(76, 51, 94, 93, night ? '#602950' : '#c8576d')
+    rect(83, 42, 80, 102, night ? '#321538' : '#963d60')
     rect(93, 36, 60, 10, '#e25273')
     for (const x of [73, 80, 164, 171]) {
       rect(x, 57, 2, 75, '#ff526d')
@@ -144,8 +163,8 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
       rect(i, edge - 3, 1, 68, '#7bdcff')
       rect(i, edge, 1, 68, '#efffff')
       rect(i, edge + 2, 1, 66, '#258ace')
-      rect(i, edge + 15, 1, 52, '#2b56ac')
-      rect(i, edge + 28, 1, 40, '#263174')
+      rect(i, edge + 15, 1, 52, night ? '#2b56ac' : '#257fc8')
+      rect(i, edge + 28, 1, 40, night ? '#263174' : '#4367af')
       const coast = 9 * Math.sin(i / 9) + 5 * Math.cos(i / 6)
       if (coast > 0) rect(i, edge + 5 + coast * 0.4, 1, coast + random() * 3, '#5cc7c1')
       if (Math.sin(i / 8) + Math.cos(i / 15) > 0.25)
@@ -153,14 +172,14 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
       if (random() > 0.67) rect(i, edge + 22 + Math.cos(i / 6) * 4, 1, 1, '#ffd580')
     }
     disc(169, 30, 11, '#ffe6b8')
-    disc(165, 27, 10, '#342468')
+    if (night) disc(165, 27, 10, '#342468')
   } else if (theme === 'peak') {
     disc(140, 46, 17, '#ffe8ab')
-    city(88, '#254060', '#feaf71')
-    city(110, '#14233d', '#71b6be')
+    city(88, night ? '#254060' : '#87b9cc', night ? '#feaf71' : '#ffefc4')
+    city(110, night ? '#14233d' : '#547a9c', night ? '#71b6be' : '#a2d7eb')
   } else {
-    city(99, '#402e69', '#e49092')
-    city(123, '#1a1738', '#8e67b1')
+    city(99, night ? '#402e69' : '#acabd8', night ? '#e49092' : '#f3e3ff')
+    city(123, night ? '#1a1738' : '#787fb7', night ? '#8e67b1' : '#dcc9eb')
     if (theme === 'music') {
       // Turntable, platter and tone arm.
       rect(68, 42, 108, 75, dark)
@@ -188,10 +207,21 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
   const backdrop = ctx.getImageData(0, 0, 200, 144)
   return (t: number) => {
     ctx.putImageData(backdrop, 0, 0)
-    for (let i = 0; i < 11; i++) {
-      const pulse = Math.sin(t * 2 + i * 17)
-      star((i * 43 + 53) % 195, 8 + ((i * 17) % 32), pulse > 0.6 ? 2 : 1, pulse > 0 ? cream : '#ffffff6b')
-    }
+    if (!night && theme !== 'orbit') {
+      // Clouds move slowly above the foreground sprites and the solar disc.
+      for (let i = 0; i < 4; i++) {
+        const x = ((35 + i * 71 + t * ((i % 2) + 1)) % 255) - 35
+        const y = [28, 17, 7, 23][i]!
+        rect(x, y, 32, 2, '#ffffffbb')
+        rect(x + 6, y - 2, 21, 2, '#ffffffcc')
+        rect(x + 10, y - 4, 10, 2, '#ffffffcc')
+        rect(x + 35, y, 6, 1, '#ffffffaa')
+      }
+    } else
+      for (let i = 0; i < 11; i++) {
+        const pulse = Math.sin(t * 2 + i * 17)
+        star((i * 43 + 53) % 195, 8 + ((i * 17) % 32), pulse > 0.6 ? 2 : 1, pulse > 0 ? cream : '#ffffff6b')
+      }
     if (theme === 'rail') {
       const nose = 151 + Math.round(21 * Math.sin(t * 0.58))
       // Connected carriages pass continuously behind the cab.
@@ -254,9 +284,10 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
       for (let i = 0; i < 4; i++) {
         const x = 80 + 26 * i + Math.sin(t + i) * 3,
           y = 30 - ((t * 6 + 11 * i) % 27)
-        disc(x, y, 2, cream)
-        rect(x + 2, y - 8, 1, 8, cream)
-        rect(x + 3, y - 8, 4, 2, cream)
+        const note = night ? cream : '#71519b'
+        disc(x, y, 2, note)
+        rect(x + 2, y - 8, 1, 8, note)
+        rect(x + 3, y - 8, 4, 2, note)
       }
     } else if (fact.bars) {
       const max = Math.max(...fact.bars)
@@ -264,7 +295,13 @@ export function createScene(canvas: HTMLCanvasElement, fact: PlayFact) {
       fact.bars.forEach((v, i) => {
         const x = 121 + (i - fact.bars!.length / 2) * step
         const h = Math.max(2, Math.round(((65 * v) / max) * Math.min(1, 0.15 + t * 2)))
-        rect(x, 110 - h, step - 1, h, v === max ? '#ffe794' : '#77d8cf')
+        rect(
+          x,
+          110 - h,
+          step - 1,
+          h,
+          v === max ? (night ? '#ffe794' : '#ffab32') : night ? '#77d8cf' : '#1d707e'
+        )
         if (v === max) star(x + step / 2, 103 - h, 2, cream)
       })
     }

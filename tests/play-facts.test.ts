@@ -1,13 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  factForTurn,
-  gameFact,
-  playFacts,
-  shuffleThemes,
-  themes,
-  type PlayFact
-} from '../shared/play-facts.ts'
+import { createShuffle, gameFact, playFacts, type PlayFact } from '../shared/play-facts.ts'
 import type { Game } from '../shared/library.ts'
 
 const game: Game = {
@@ -63,17 +56,25 @@ test('game facts handle unavailable fields, rounding, milestones and dates in Ma
   assert.equal(gameFact({ ...dates, played: null }, 125, 1).highlight, '2h 55m')
 })
 
-test('rotation covers every title and varies its fact on the next pass without changing the game order', () => {
-  const games = Array.from({ length: 65 }, (_, i) => ({ ...game, id: String(i) }))
-  const total = games.length * game.minutes
-  const facts = playFacts(total, games.slice(0, 3), games.length, [])
-  const turn = (index: number) => factForTurn(facts, games, total, index, 0.453)
-  assert.deepEqual(new Set(shuffleThemes()), new Set(themes))
-  assert.equal(turn(0), facts[0])
-  assert.equal(turn(2), facts[1])
-  assert.equal(new Set(games.map((_, i) => turn(2 * i + 1).game?.id)).size, games.length)
-  const next = turn(2 * games.length + 1)
-  assert.equal(next.game, turn(1).game)
-  assert.notEqual(next.highlight, turn(1).highlight)
-  assert.equal(games[0]?.id, '0')
+test('each shuffle draws without replacement and avoids repeats across cycles', () => {
+  const draw = createShuffle()
+  const rounds = [0.1, 0.75, 0.3].map((roll) => Array.from({ length: 65 }, () => draw(65, roll)))
+  for (const round of rounds) {
+    assert.equal(new Set(round).size, 65)
+    assert.ok(round.every((i) => i >= 0 && i < 65))
+  }
+  assert.notDeepEqual(rounds[0], rounds[1])
+  assert.notEqual(rounds[0]!.at(-1), rounds[1]![0])
+  assert.notEqual(rounds[1]!.at(-1), rounds[2]![0])
+})
+
+test('shuffles adapt to a refreshed library and keep initial draws stable for hydration', () => {
+  const games = createShuffle()
+  const facts = createShuffle()
+  assert.equal(facts(6, 0.45), createShuffle()(6, 0.45))
+  assert.equal(games(30, 0.99), 29)
+  assert.equal(games(1), 0)
+  assert.equal(games(1), 0)
+  assert.deepEqual([games(2, 0), games(2, 0), games(2, 0), games(2, 0)], [1, 0, 1, 0])
+  assert.equal(new Set(Array.from({ length: 5 }, () => facts(5))).size, 5)
 })
