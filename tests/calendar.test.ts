@@ -1,7 +1,14 @@
 import test from 'node:test'
 import { createCalendarPages } from '../app/utils/calendar-pages.ts'
 import assert from 'node:assert/strict'
-import { calendarMonth, monthOffset, playDays, validMonth } from '../shared/calendar.ts'
+import {
+  calendarDate,
+  calendarMonth,
+  currentStreak,
+  monthOffset,
+  playDays,
+  validMonth
+} from '../shared/calendar.ts'
 import type { Game } from '../shared/library.ts'
 
 const games: Game[] = ['Switch', 'Switch 2'].map((platform, i) => ({
@@ -14,6 +21,14 @@ const games: Game[] = ['Switch', 'Switch 2'].map((platform, i) => ({
   first: null,
   played: null
 }))
+
+test('a streak stays current through the next MYT day, then expires at midnight', () => {
+  const latest = { first: '2024-02-28', last: '2024-02-29', days: 2 }
+  assert.equal(currentStreak(latest, '2024-02-28'), null)
+  assert.equal(currentStreak(latest, '2024-02-29'), latest)
+  assert.equal(currentStreak(latest, calendarDate(Date.parse('2024-03-01T15:59:59Z'))), latest)
+  assert.equal(currentStreak(latest, calendarDate(Date.parse('2024-03-01T16:00:00Z'))), null)
+})
 
 test('month boundaries, Monday alignment, leap years and no records', () => {
   assert.equal(monthOffset('2026-01', -1), '2025-12')

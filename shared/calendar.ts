@@ -1,4 +1,4 @@
-import type { Activity, Game } from './library.ts'
+import type { Activity, Game, PlayStreak } from './library.ts'
 
 export interface CalendarPage {
   first: string | null
@@ -8,6 +8,12 @@ export interface CalendarPage {
 const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kuala_Lumpur' })
 export function calendarDate(time = Date.now()) {
   return dayFormat.format(time)
+}
+
+// Today's report can still arrive. Wait for a full missed day before resetting.
+export function currentStreak(latest: PlayStreak, today: string) {
+  const elapsed = Date.parse(today) - Date.parse(latest.last)
+  return elapsed === 0 || elapsed === 86_400_000 ? latest : null
 }
 
 // playedDate is a calendar day supplied by Nintendo, not a timestamp.

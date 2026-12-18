@@ -23,10 +23,17 @@ export interface PlayerProfile {
   avatar: string | null
 }
 
+export interface PlayStreak {
+  first: string
+  last: string
+  days: number
+}
+
 export interface ExtendedStatus {
   state: 'pending' | 'syncing' | 'ready' | 'reconnect' | 'failed'
   months: number
   synced: string | null
+  streaks: { latest: PlayStreak; longest: PlayStreak } | null
 }
 export interface RecentPlay {
   gameId: string

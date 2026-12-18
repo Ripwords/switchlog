@@ -13,6 +13,7 @@ import {
   pooledUrl
 } from '../server/utils/store.ts'
 import { SignInRequired } from '../server/utils/nintendo.ts'
+import { connectHistory } from '../server/utils/extended.ts'
 import { unseal } from '../server/utils/vault.ts'
 import { PGlite } from '@electric-sql/pglite'
 
@@ -154,6 +155,45 @@ test('a new Store snapshot replaces an imported day without affecting older repo
     [35, 15]
   )
   assert.equal((await addCalendarDays(db, '1', days)).added, 0)
+})
+
+test('Extended History streaks span saved calendar pages and stay scoped to one player', async (t) => {
+  const db = await setup()
+  t.after(() => db.close())
+  t.mock.method(Date, 'now', () => Date.parse('2026-01-01T16:01:00Z'))
+  await linkPlayer(db, '2', 'bob', 'private-two')
+  await connectHistory(db, '1', { session: 'private', device: 'console', profile: 'personal' })
+  await db.exec("UPDATE players SET synced=now(), profile='{}'")
+  assert.equal((await sync(db, '1')).extended?.streaks, null)
+  await db.exec(`INSERT INTO play_days(player, played, activity, extension)
+    SELECT '1', d::date, jsonb_build_array(
+      jsonb_build_object('date',d::date,'title','Lake','minutes',1),
+      jsonb_build_object('date',d::date,'title','Hill','minutes',5)), '1'
+    FROM generate_series('2024-02-01'::date,'2024-03-05'::date,interval '1 day') d`)
+  const record = { first: '2024-02-01', last: '2024-03-05', days: 34 }
+  const archive = await sync(db, '1')
+  assert.equal(archive.activity?.length, 60)
+  assert.deepEqual(archive.extended?.streaks, { latest: record, longest: record })
+  const day = (date: string) => [{ date, title: 'Lake', minutes: 1 }]
+  await addCalendarDays(db, '2', { '2025-12-30': day('2025-12-30') })
+  await addCalendarDays(db, '1', {
+    '2025-12-31': day('2025-12-31'),
+    '2026-01-02': day('2026-01-02'),
+    '2026-01-03': day('2026-01-03')
+  })
+  assert.equal((await sync(db, '2')).extended, undefined)
+  assert.deepEqual((await sync(db, '1')).extended?.streaks?.latest, {
+    first: '2026-01-02',
+    last: '2026-01-02',
+    days: 1
+  })
+  await addCalendarDays(db, '1', { '2026-01-01': day('2026-01-01') })
+  assert.deepEqual((await sync(db, '1')).extended?.streaks, {
+    latest: { first: '2025-12-31', last: '2026-01-02', days: 3 },
+    longest: record
+  })
+  await db.exec('DELETE FROM extended_history')
+  assert.equal((await sync(db, '1')).extended, undefined)
 })
 
 test('large calendar pages and dashboard snapshots each use one indexed query', async (t) => {
