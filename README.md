@@ -38,6 +38,8 @@ Both totals can include several sessions. Switchlog skips the highlight on first
 
 The daily chart covers consecutive calendar days ending on your latest recorded play date. Activity skips gaps, so its 30 play days can span several months.
 
+With **Extended History** connected, Play overview shows your current and longest gaming streaks across the full saved calendar. Each day with recorded play counts once, regardless of how many games you played. A streak through yesterday stays active until midnight MYT. Missing days break a streak, and syncing older reports can fill those gaps. Select a streak’s dates or a checked day to open the calendar.
+
 ## Quick start
 
 Use **Node.js 24** and **Bun 1.4.4**. From the repository root, run the following commands.

@@ -89,6 +89,21 @@ export async function linkPlayer(
 const firstDay = '(SELECT min(played)::text FROM play_days WHERE player=$1)'
 const recentDays = 'SELECT played, activity FROM play_days WHERE player=$1 ORDER BY played DESC LIMIT 30'
 
+// Each saved day has playtime and occurs once per player. Subtracting its position
+// gives consecutive dates the same key, even across months. Only read the date index.
+const streaks = `(
+  WITH runs AS (
+    SELECT min(played) AS first, max(played) AS last, count(*) AS days
+    FROM (
+      SELECT played, played - (row_number() OVER (ORDER BY played))::int AS run
+      FROM play_days WHERE player=h.player AND played <= $4::date
+    ) dates GROUP BY run
+  )
+  SELECT json_build_object('latest', latest, 'longest', longest)
+  FROM (SELECT * FROM runs ORDER BY last DESC LIMIT 1) latest
+  CROSS JOIN (SELECT * FROM runs ORDER BY days DESC, last DESC LIMIT 1) longest
+)`
+
 export async function historyFor(db: Database, id: string, before?: string): Promise<Activity[]> {
   const { rows } = await db.query(
     `SELECT activity FROM play_days WHERE player=$1 AND played < $2::date ORDER BY played DESC LIMIT 30`,
@@ -306,13 +321,13 @@ async function loadLibrary(db: Database, id: string, fetchGames?: typeof pull): 
         CASE WHEN h.player IS NOT NULL THEN
           json_build_object('state',CASE WHEN h.lease_until>now() THEN 'syncing'
             WHEN h.due<=now() THEN 'pending' ELSE h.state END,
-            'months',jsonb_array_length(h.completed),'synced',h.synced)
+            'months',jsonb_array_length(h.completed),'synced',h.synced,'streaks',${streaks})
         END AS extended,
         CASE WHEN recent_play IS NOT NULL THEN h.today_activity END AS today_activity,
         p.lease_until > now() AS busy, retry_after IS NOT NULL AS failed
       FROM players p LEFT JOIN claimed c ON true
       LEFT JOIN extended_history h ON h.player=p.id AND c.credential IS NULL WHERE p.id=$1`,
-      [id, minutes, lease]
+      [id, minutes, lease, calendarDate()]
     )
     return rows[0]
   }

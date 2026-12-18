@@ -254,6 +254,12 @@ onUnmounted(() => clearTimeout(timer))
               </button>
             </section>
           </div>
+          <PlayStreaks
+            v-if="data?.extended?.streaks"
+            :streaks="data.extended.streaks"
+            :activity="changes"
+            @day="showCalendar"
+          />
           <PlayInsights v-model="group" :games="games" :activity="changes" @day="showCalendar" />
           <div class="toolbar">
             <h2 id="library-heading">
