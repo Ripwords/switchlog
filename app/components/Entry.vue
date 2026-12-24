@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { authClient } from '../utils/client'
+import { forgetSignIn, pendingSignIn, rememberSignIn, resendDelay } from '../utils/pending-sign-in'
 const props = defineProps<{ guest: boolean; reconnect: boolean }>()
 const email = ref('')
 const sent = ref(false)
@@ -9,45 +10,87 @@ const message = ref(
     ? 'This sign-in link has expired or was already used. Request a new one.'
     : ''
 )
-const cooldown = ref(0)
-let timer: ReturnType<typeof setInterval> | undefined
-onUnmounted(() => clearInterval(timer))
-
-function waitToResend() {
-  clearInterval(timer)
-  cooldown.value = 60
-  timer = setInterval(() => {
-    if (--cooldown.value <= 0) clearInterval(timer)
-  }, 1000)
-}
+const { remaining: cooldown, startCooldown } = useCooldown()
+const code = ref('')
+onMounted(() => {
+  const pending = props.guest && pendingSignIn(localStorage)
+  if (!pending) return
+  email.value = pending.email
+  sent.value = true
+  startCooldown(pending.resendIn)
+})
 
 const url = ref('')
 const callback = ref('')
 const consent = ref(false)
 const headers = { 'x-switchlog': '1' }
 
-async function submit() {
-  if (busy.value || (props.guest && cooldown.value > 0 && sent.value)) return
+async function requestEmail() {
+  if (busy.value || (sent.value && cooldown.value > 0)) return
   busy.value = true
   message.value = ''
   try {
-    if (props.guest) {
-      const result = await authClient().signIn.magicLink({
-        email: email.value.trim().toLowerCase(),
-        callbackURL: '/',
-        errorCallbackURL: '/?link=invalid'
-      })
-      if (result.error) {
-        message.value =
-          result.error.status === 429
-            ? 'Too many requests. Please wait a minute before trying again.'
-            : 'Couldn’t send a sign-in link. Please check your email address and try again.'
-        return
-      }
-      sent.value = true
-      waitToResend()
+    const address = email.value.trim().toLowerCase()
+    const { error } = await authClient().signIn.magicLink({
+      email: address,
+      callbackURL: '/',
+      errorCallbackURL: '/?link=invalid'
+    })
+    if (error) {
+      message.value =
+        error.status === 429
+          ? 'Too many requests. Please wait a minute before trying again.'
+          : 'Couldn’t send a sign-in email. Please check your email address and try again.'
       return
-    } else if (!url.value) {
+    }
+    code.value = ''
+    sent.value = true
+    // Drop ?link=invalid so a reload doesn't show the old link's error beside the new code.
+    window.history.replaceState(window.history.state, '', '/')
+    rememberSignIn(localStorage, address)
+    startCooldown(resendDelay)
+  } catch {
+    message.value = 'Sign-in unavailable. Please try again.'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function verifyCode() {
+  if (busy.value) return
+  busy.value = true
+  message.value = ''
+  try {
+    const { error } = await authClient().signIn.emailOtp({
+      email: email.value.trim().toLowerCase(),
+      otp: code.value.replace(/\D/g, '')
+    })
+    if (error) {
+      message.value =
+        error.status === 429
+          ? 'Too many attempts. Please wait a minute before trying again.'
+          : error.status === 403
+            ? 'Too many incorrect codes. Request a new email.'
+            : error.status === 400
+              ? 'That code is incorrect or has expired. Use the latest email or request a new one.'
+              : 'Sign-in unavailable. Please try again.'
+      return
+    }
+    // Drop ?link=invalid so its message doesn't follow the player into the app.
+    window.location.replace('/')
+  } catch {
+    message.value = 'Sign-in unavailable. Please try again.'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function linkNintendo() {
+  if (busy.value) return
+  busy.value = true
+  message.value = ''
+  try {
+    if (!url.value) {
       const link = await $fetch('/api/nintendo/start', { method: 'POST', headers })
       url.value = link.url
       return
@@ -62,16 +105,21 @@ async function submit() {
     }
     window.location.reload()
   } catch {
-    message.value = props.guest
-      ? 'Sign-in unavailable. Please try again.'
-      : 'Couldn’t link this account. Use a fresh link and make sure it isn’t connected to another player.'
+    message.value =
+      'Couldn’t link this account. Use a fresh link and make sure it isn’t connected to another player.'
     url.value = ''
   } finally {
     busy.value = false
   }
 }
+function submit() {
+  if (!props.guest) return linkNintendo()
+  return sent.value ? verifyCode() : requestEmail()
+}
 function changeEmail() {
+  forgetSignIn(localStorage)
   sent.value = false
+  code.value = ''
   message.value = ''
 }
 </script>
@@ -88,11 +136,24 @@ function changeEmail() {
           <UIcon name="i-lucide-mail-check" class="size-9 text-primary" />
           <h2>Check your inbox</h2>
           <p role="status" class="recipient">
-            We sent a one-time link to <strong>{{ email }}</strong
-            >. It expires in 10 minutes.
+            We sent a link and a 6-digit code to <strong>{{ email }}</strong>. Enter the code here, or open
+            the link in this browser. Both expire in 10 minutes.
           </p>
-          <button class="primary" :disabled="busy || cooldown > 0">
-            {{ busy ? 'Sending…' : cooldown ? 'Resend in ' + cooldown + 's' : 'Resend link' }}
+          <label
+            >Sign-in code
+            <input
+              v-model="code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              pattern="\s*(\d\s*){6}"
+              title="Enter the 6-digit code from your email"
+              placeholder="123456"
+              required
+            />
+          </label>
+          <button class="primary" :disabled="busy">{{ busy ? 'Please wait…' : 'Sign in' }}</button>
+          <button type="button" class="alternate" :disabled="busy || cooldown > 0" @click="requestEmail">
+            {{ cooldown ? 'Resend in ' + cooldown + 's' : 'Resend email' }}
           </button>
           <button type="button" class="alternate" :disabled="busy" @click="changeEmail">
             Use another email
@@ -101,7 +162,7 @@ function changeEmail() {
         <template v-else>
           <h2>Sign in to Switchlog</h2>
           <p>
-            Enter your email for a one-time sign-in link. If you’re new, opening the link creates your
+            Enter your email to get a one-time sign-in link and code. If you’re new, using either creates your
             account.
           </p>
           <label

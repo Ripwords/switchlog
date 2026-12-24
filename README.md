@@ -58,11 +58,11 @@ bun run db:migrate
 bun run dev
 ```
 
-> **Personal deployments** — Anyone who can reach the sign-in form and receive a magic link can create an account by default. Restrict access to the deployed site if you want it to yourself. Repository visibility only controls access to the source code.
+> **Personal deployments** — Anyone who can reach the sign-in form and receive a sign-in email can create an account by default. Restrict access to the deployed site if you want it to yourself. Repository visibility only controls access to the source code.
 
 ## Connect your account
 
-1. Enter your email and open the one-time sign-in link within ten minutes. Your first sign-in creates your Switchlog account.
+1. Enter your email, then open the one-time link or enter the 6-digit code from the email within ten minutes. In the iPhone or iPad Home Screen app, use the code. Your first sign-in creates your Switchlog account.
 2. Review the access notice and choose **Start connection**. Sign in on Nintendo’s site. Nintendo may identify the requesting app as **My Nintendo**.
 3. Copy the link behind **Select this person** and paste it into the one-time return field in the same browser. Choose **Link and sync games**. Keep that link private.
 
@@ -82,7 +82,7 @@ A blank day means Switchlog has no record for that date. Nintendo may no longer 
 
 ## Install and personalise
 
-On the HTTPS site, choose **Install Switchlog** in the footer when your browser offers it. On iPhone, open the site in Safari and choose **Share → Add to Home Screen**. Sign-in, sync and your library require an internet connection.
+On the HTTPS site, choose **Install Switchlog** in the footer when your browser offers it. On iPhone, open the site in Safari and choose **Share → Add to Home Screen**. The Home Screen app signs in separately from Safari, and links in emails open in Safari. Enter the code from the sign-in email in the app instead. Sign-in, sync and your library require an internet connection.
 
 Switchlog follows your device theme by default. Use the sun or moon in the header to switch themes. To follow your device again, choose **Account settings → Appearance → Use device setting**.
 

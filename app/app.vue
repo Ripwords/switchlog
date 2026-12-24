@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Game } from '../shared/library'
 import { createCalendarPages } from './utils/calendar-pages'
+import { forgetSignIn } from './utils/pending-sign-in'
 
 import { duration, type Breakdown } from '../shared/insights'
 const colorMode = useColorMode()
@@ -149,6 +150,7 @@ async function refreshReports() {
 }
 let timer: ReturnType<typeof setTimeout> | undefined
 onMounted(() => {
+  if (data.value && data.value.state !== 'guest') forgetSignIn(localStorage)
   // One timer covers both queues, even if Store and Extended History are busy together.
   watch(
     [data, status, manualPending],

@@ -7,7 +7,7 @@ import { auth } from '../server/utils/auth.ts'
 import { database, linkPlayer } from '../server/utils/store.ts'
 import { migrate } from '../scripts/schema.ts'
 
-test('Better Auth upgrades an existing account, consumes hashed magic links once and confirms deletion by email', async (t) => {
+test('Better Auth upgrades an existing account, consumes hashed magic links and codes once and confirms deletion by email', async (t) => {
   process.env.BETTER_AUTH_SECRET = randomBytes(32).toString('hex')
   process.env.SWITCHLOG_KEY = randomBytes(32).toString('hex')
   process.env.BETTER_AUTH_URL = 'http://localhost:3000'
@@ -60,12 +60,19 @@ test('Better Auth upgrades an existing account, consumes hashed magic links once
     assert.ok(message.html.includes('Sign in to Switchlog'))
     const token = link.searchParams.get('token')!
     assert.ok(token)
-    assert.ok(!JSON.stringify((await pg.query('SELECT * FROM verification')).rows).includes(token))
-    return token
+    const code = message.text.match(/^\d{6}$/m)![0]
+    assert.ok(message.html.includes(code))
+    const stored = JSON.stringify((await pg.query('SELECT identifier, value FROM verification')).rows)
+    assert.ok(!stored.includes(token))
+    assert.ok(!stored.includes(code))
+    return { token, code }
   }
+  const signInWithCode = (otp: string) =>
+    api.signInEmailOTP({ headers: new Headers(), body: { email, otp }, returnHeaders: true })
+  const wrong = (code: string) => (code === '000000' ? '111111' : '000000')
   const verify = (token: string) =>
     api.magicLinkVerify({ headers: new Headers(), query: { token }, returnHeaders: true })
-  const token = await requestLink()
+  const { token } = await requestLink()
   const verified = await verify(token)
   await assert.rejects(verify(token))
   const headers = new Headers({ cookie: verified.headers.getSetCookie()[0]!.split(';')[0]! })
@@ -79,8 +86,23 @@ test('Better Auth upgrades an existing account, consumes hashed magic links once
   assert.equal(await api.getSession({ headers }), null)
   const expired = await requestLink()
   await pg.query('UPDATE verification SET "expiresAt"=now()-interval \'1 hour\'')
-  await assert.rejects(verify(expired))
-  const next = await verify(await requestLink())
+  await assert.rejects(verify(expired.token))
+  await assert.rejects(signInWithCode(expired.code))
+  const { code: signInCode } = await requestLink()
+  await assert.rejects(signInWithCode(wrong(signInCode)))
+  const byCode = await signInWithCode(signInCode)
+  headers.set('cookie', byCode.headers.getSetCookie()[0]!.split(';')[0]!)
+  assert.equal((await api.getSession({ headers }))?.user.id, legacy.user.id)
+  await assert.rejects(signInWithCode(signInCode), 'a code works once')
+  await api.signOut({ headers })
+  const replaced = await requestLink()
+  const latest = await requestLink()
+  if (replaced.code !== latest.code) await assert.rejects(signInWithCode(replaced.code))
+  await signInWithCode(latest.code)
+  const guessed = await requestLink()
+  for (let attempt = 0; attempt < 3; attempt++) await assert.rejects(signInWithCode(wrong(guessed.code)))
+  await assert.rejects(signInWithCode(guessed.code), 'three wrong guesses retire the code')
+  const next = await verify((await requestLink()).token)
   headers.set('cookie', next.headers.getSetCookie()[0]!.split(';')[0]!)
   assert.equal((await api.getSession({ headers }))?.user.id, legacy.user.id)
   await api.deleteUser({ headers, body: {} })

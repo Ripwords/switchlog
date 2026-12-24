@@ -49,7 +49,7 @@ async function deliver(email: string, subject: string, text: string, content: st
   }
 }
 
-export async function sendLogin({ email, url }: { email: string; url: string }) {
+export async function sendLogin({ email, url, code }: { email: string; url: string; code: string }) {
   const link = new URL(url)
   // Keep email destinations on the configured Switchlog origin.
   link.searchParams.set('callbackURL', '/')
@@ -58,9 +58,14 @@ export async function sendLogin({ email, url }: { email: string; url: string }) 
   await deliver(
     email,
     'Sign in to Switchlog',
-    'Open this one-time link to sign in:\n' + link.href,
+    'Open this one-time link to sign in:\n' +
+      link.href +
+      '\n\nUsing the Home Screen app? Enter this code there instead:\n' +
+      code,
     `<p>Use this one-time link to open your Switchlog account. If you’re new, it will create your account.</p>
-    <p style="margin:26px 0"><a style="background:#d72339;color:white;font-weight:bold;text-decoration:none;padding:14px 20px;border-radius:10px" href="${escapeHtml(link.href)}">Sign in to Switchlog</a></p>`
+    <p style="margin:26px 0"><a style="background:#d72339;color:white;font-weight:bold;text-decoration:none;padding:14px 20px;border-radius:10px" href="${escapeHtml(link.href)}">Sign in to Switchlog</a></p>
+    <p style="margin-bottom:6px">Using the Home Screen app? Enter this code there instead:</p>
+    <p style="font:bold 30px monospace;letter-spacing:5px;margin:0 0 26px">${code}</p>`
   )
 }
 

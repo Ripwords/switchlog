@@ -29,13 +29,13 @@ bun run db:migrate
 bun run dev
 ```
 
-Check that the email link returns to the expected origin and the first sign-in opens **Link your Nintendo Account**. See [Connect your account](../README.md#connect-your-account).
+Check that the email link returns to the expected origin, the emailed code also signs you in, and the first sign-in opens **Link your Nintendo Account**. See [Connect your account](../README.md#connect-your-account).
 
 ## Deployment and CI
 
 1. Import the repository into Vercel and use its root as the project directory. [`vercel.json`](../vercel.json) sets the build command, region and daily cron schedule.
 2. Add the server variables under Production. Use the production origin for `BETTER_AUTH_URL` or omit it for the default Vercel domain. Keep secrets out of Git.
-3. For a personal deployment, restrict who can reach the site. Magic-link registration is open by default. Ensure your access controls still allow email callbacks and authenticated cron requests.
+3. For a personal deployment, restrict who can reach the site. Email registration is open by default. Ensure your access controls still allow email callbacks and authenticated cron requests.
 4. Deploy and verify that the build logs show `Better Auth and Switchlog tables ready.` Then check sign-in and the first sync.
 
 **Production migrations.** `bun run build:vercel` builds Nuxt, then runs [the migration script](../scripts/migrate.ts). In production it checks configuration, runs [Better Auth migrations](https://www.better-auth.com/docs/concepts/database) and initialises the application tables. Missing required secrets or a migration error fail the build. Local and preview builds skip this step. Run `bun run db:migrate` separately against the intended development or preview database.
@@ -67,7 +67,7 @@ Better Auth joins the session and user in one lookup. A signed-in visit with a c
 | Activity | The dashboard includes the latest 30 recorded days. **Load earlier days** sends the oldest visible date to `/api/history?before=YYYY-MM-DD`. Each indexed read returns up to 30 earlier days and keeps games from the same day together. |
 | Cron | One statement claims up to four jobs across the two queues. Each batch uses at most one bulk save for Store and one for Extended History. Each Nintendo connection still needs its own requests. |
 | Imports and corrections | One statement inserts missing dates and returns their count and earliest date. Sync skips rewrites of unchanged daily records. |
-| Cleanup | Expiry indexes cover magic links and unfinished setups. Partial indexes cover eligible Store and Extended History jobs, imported dates and days owned by Extended History. |
+| Cleanup | Expiry indexes cover sign-in links, codes and unfinished setups. Partial indexes cover eligible Store and Extended History jobs, imported dates and days owned by Extended History. |
 
 ### Calendar performance
 
@@ -95,7 +95,7 @@ Neon stores the last successful snapshot. No Upstash credentials are required. T
 
 ## Data and access
 
-- **Email.** [Better Auth magic links](https://www.better-auth.com/docs/plugins/magic-link) expire after ten minutes and work once. The verification table stores a digest of the token. Deleting an account requires a separate emailed code.
+- **Email.** [Better Auth magic links](https://www.better-auth.com/docs/plugins/magic-link) expire after ten minutes and work once. Each sign-in email also carries a [6-digit code](https://www.better-auth.com/docs/plugins/email-otp) with the same expiry, for the iOS Home Screen app, which can’t open email links. A code works once, a newer email replaces it, and it stops working after three wrong attempts. Using the code doesn’t cancel the link, or the reverse. The verification table stores digests of the token and code. While a sign-in is pending, the browser keeps the email address in local storage so a reload returns to the code form. Deleting an account requires a separate emailed code.
 - **Nintendo Store.** The My Nintendo sign-in flow can request email, linked IDs and Mii details. Switchlog checks the return scheme, session owner, state and PKCE verifier. It saves a digest of the Nintendo ID to prevent duplicate links, an encrypted session, the nickname, the profile image URL and play records. The account image can differ from the console icon.
 - **Extended History.** The console permission includes administration access beyond play reports. Switchlog reads console and profile information and summaries without changing settings. Setup uses a single-use cookie and a ten-minute expiry per step. The server encrypts the session and selected console and profile IDs.
 - **Operator access.** Anyone with both the database and `SWITCHLOG_KEY` can use the saved Nintendo sessions. Protect them separately. Keep request bodies, cookies, return links, verification codes and Nintendo payloads out of logs.
@@ -109,7 +109,8 @@ Neon stores the last successful snapshot. No Upstash credentials are required. T
 
 ## Troubleshooting
 
-- **Sign-in email missing** — Check the Resend sending domain, key permissions, sender address and delivery logs. Request a fresh link if the previous one expired.
+- **Sign-in email missing** — Check the Resend sending domain, key permissions, sender address and delivery logs. Request a fresh email if the previous one expired.
+- **Signed in on Safari but not the iOS Home Screen app** — The two keep separate sessions, and email links always open in the browser. Request a sign-in email from the app and enter its code there.
 - **Library unavailable** — Look for `Switchlog request failed` in Vercel logs. The stage and error code help distinguish session problems from database failures. Check that migrations ran against the same database the app uses.
 - **Reconnect requested** — Sign in again for the affected Nintendo connection. Nintendo can revoke a session or change an interface.
 - **Sync delayed** — Check the last successful sync and retry window before forcing a new request. Review cron results for failed or remaining jobs.

@@ -139,6 +139,24 @@ const signUp = async (name) => {
   assert.equal(replay.cookie, '')
   return verified.cookie
 }
+const signInWithCode = async (name) => {
+  const email = name.toLowerCase() + '@example.com'
+  const r = await call('/api/auth/sign-in/magic-link', '', { email, callbackURL: '/' })
+  assert.equal(r.status, 200)
+  const otp = messages.pop().text.match(/^\d{6}$/m)[0]
+  assert.ok(!r.body.includes(otp))
+  const wrong = await call('/api/auth/sign-in/email-otp', '', {
+    email,
+    otp: otp === '000000' ? '111111' : '000000'
+  })
+  assert.equal(wrong.status, 400)
+  assert.equal(wrong.cookie, '')
+  const verified = await call('/api/auth/sign-in/email-otp', '', { email, otp })
+  assert.equal(verified.status, 200)
+  assert.ok(verified.cookie)
+  assert.equal((await call('/api/auth/sign-in/email-otp', '', { email, otp })).status, 400)
+  return verified.cookie
+}
 // No cookie means no auth instance, connection pool or Nintendo call, even if
 // the deployment's connection string would throw during pool initialization.
 const originalUrl = process.env.DATABASE_URL
@@ -170,13 +188,26 @@ assert.equal((await call('/api/cron')).status, 401)
 assert.equal((await call('/api/history')).status, 401)
 assert.equal((await call('/api/calendar?month=2026-01')).status, 401)
 assert.equal((await call('/api/nintendo/start', '', {})).status, 401)
-for (const path of ['sign-in/email', 'sign-up/email']) {
+for (const path of [
+  'sign-in/email',
+  'sign-up/email',
+  'email-otp/send-verification-otp',
+  'email-otp/check-verification-otp',
+  'email-otp/verify-email',
+  'email-otp/request-password-reset',
+  'email-otp/reset-password',
+  'email-otp/request-email-change',
+  'email-otp/change-email',
+  'forget-password/email-otp'
+]) {
   assert.equal((await call('/api/auth/' + path, '', {})).status, 404)
 }
 const cookie = await signUp('Alice')
 const unlinkedPage = (await call('/', cookie)).body
 assert.match(unlinkedPage, /Link your Nintendo Account/)
 assert.doesNotMatch(unlinkedPage, /class="pull-sync"/)
+assert.match((await call('/', await signInWithCode('Alice'))).body, /Link your Nintendo Account/)
+assert.equal((await db.query('SELECT * FROM "user"')).rows.length, 1, 'link and code share one account')
 const link = await call('/api/nintendo/start', cookie, {})
 const url = new URL(JSON.parse(link.body).url)
 const callback =
